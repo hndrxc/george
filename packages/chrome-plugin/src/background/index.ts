@@ -31,6 +31,8 @@ import {
 	type GetIsolateEnglishResponse,
 	type GetLintDescriptionsRequest,
 	type GetLintDescriptionsResponse,
+	type GetLocalModelStateRequest,
+	type GetLocalModelStateResponse,
 	type GetReviewedRequest,
 	type GetReviewedResponse,
 	type GetStructuredConfigResponse,
@@ -38,6 +40,7 @@ import {
 	type GetWeirpacksResponse,
 	type Hotkey,
 	type IgnoreLintRequest,
+	isLocalModelHash,
 	type LintRequest,
 	type LintResponse,
 	type OpenReportErrorRequest,
@@ -236,6 +239,12 @@ function handleRequest(message: Request, sender?: chrome.runtime.MessageSender):
 	switch (message.kind) {
 		case 'lint':
 			return handleLint(message, sender);
+		case 'getLocalModelState':
+			return handleGetLocalModelState(message, sender);
+		case 'setLocalModelEnabled':
+			return chrome.storage.local
+				.set({ localModelEnabled: message.enabled === true })
+				.then(createUnitResponse);
 		case 'getConfig':
 			return handleGetConfig(message);
 		case 'getStructuredConfig':
@@ -374,7 +383,7 @@ async function resetLinterIfPersistedStateWasCleared(): Promise<void> {
 }
 
 async function shouldLintForRequest(
-	req: LintRequest,
+	req: { domain: string },
 	sender?: chrome.runtime.MessageSender,
 ): Promise<boolean> {
 	if (await enabledForDomain(req.domain)) {
@@ -404,6 +413,28 @@ function getParentDomain(sender?: chrome.runtime.MessageSender): string | null {
 	} catch {
 		return null;
 	}
+}
+
+async function handleGetLocalModelState(
+	req: GetLocalModelStateRequest,
+	sender?: chrome.runtime.MessageSender,
+): Promise<GetLocalModelStateResponse> {
+	const kind = 'getLocalModelState';
+	if (!(await shouldLintForRequest(req, sender))) {
+		return { kind, state: { enabled: false, ignoredHashes: [] } };
+	}
+
+	const stored = await chrome.storage.local.get({
+		localModelEnabled: true,
+		localModelIgnoredHashes: [],
+	});
+	return {
+		kind,
+		state: {
+			enabled: stored.localModelEnabled === true,
+			ignoredHashes: stored.localModelIgnoredHashes,
+		},
+	};
 }
 
 async function handleGetConfig(_req: GetConfigRequest): Promise<GetConfigResponse> {
@@ -456,9 +487,27 @@ async function handleSetDelay(req: SetDelayRequest): Promise<UnitResponse> {
 	return createUnitResponse();
 }
 
+function updateLocalModelIgnoredHashes(hash?: string): Promise<void> {
+	return navigator.locks.request('localModelIgnoredHashes', async () => {
+		if (hash === undefined) {
+			await chrome.storage.local.remove('localModelIgnoredHashes');
+			return;
+		}
+
+		const { localModelIgnoredHashes } = await chrome.storage.local.get({
+			localModelIgnoredHashes: [] as string[],
+		});
+		if (!localModelIgnoredHashes.includes(hash)) {
+			localModelIgnoredHashes.push(hash);
+			await chrome.storage.local.set({ localModelIgnoredHashes });
+		}
+	});
+}
+
 /** Reset ignored suggestions globally and acknowledge only after the reset is saved. */
 async function handleClearIgnoredLints(): Promise<ClearIgnoredLintsResponse> {
 	try {
+		await updateLocalModelIgnoredHashes();
 		await ensureLinterReady();
 		await linter.clearIgnoredLints();
 		await setIgnoredLints(await linter.exportIgnoredLints());
@@ -470,6 +519,11 @@ async function handleClearIgnoredLints(): Promise<ClearIgnoredLintsResponse> {
 }
 
 async function handleIgnoreLint(req: IgnoreLintRequest): Promise<UnitResponse> {
+	if (isLocalModelHash(req.contextHash)) {
+		await updateLocalModelIgnoredHashes(req.contextHash);
+		return createUnitResponse();
+	}
+
 	await ensureLinterReady();
 	await linter.ignoreLintHash(BigInt(req.contextHash));
 	await setIgnoredLints(await linter.exportIgnoredLints());

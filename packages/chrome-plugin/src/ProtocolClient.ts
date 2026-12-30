@@ -1,15 +1,20 @@
 import type { Dialect, LintConfig, LintOptions, StructuredLintConfig } from 'harper.js';
 import type { SuggestionAction, UnpackedLintGroups } from 'lint-framework';
 import { LRUCache } from 'lru-cache';
-import type {
-	ActivationKey,
-	DomainStatus,
-	Hotkey,
-	SetDomainStatusResponse,
-	SubmitSuggestionActionRequest,
-	SubmitSuggestionFeedbackRequest,
-	SubmitSuggestionFeedbackResponse,
-	WeirpackMeta,
+import {
+	type ActivationKey,
+	type DomainStatus,
+	type GetLocalModelStateRequest,
+	type GetLocalModelStateResponse,
+	type Hotkey,
+	isLocalModelHash,
+	type LocalModelState,
+	type SetDomainStatusResponse,
+	type SetLocalModelEnabledRequest,
+	type SubmitSuggestionActionRequest,
+	type SubmitSuggestionFeedbackRequest,
+	type SubmitSuggestionFeedbackResponse,
+	type WeirpackMeta,
 } from './protocol';
 
 export default class ProtocolClient {
@@ -59,6 +64,17 @@ export default class ProtocolClient {
 			domain: 'example.com',
 			options: {},
 		});
+	}
+
+	public static async getLocalModelState(domain: string): Promise<LocalModelState> {
+		const request: GetLocalModelStateRequest = { kind: 'getLocalModelState', domain };
+		const response: GetLocalModelStateResponse = await chrome.runtime.sendMessage(request);
+		return response.state;
+	}
+
+	public static async setLocalModelEnabled(enabled: boolean): Promise<void> {
+		const request: SetLocalModelEnabledRequest = { kind: 'setLocalModelEnabled', enabled };
+		await chrome.runtime.sendMessage(request);
 	}
 
 	public static async getLintConfig(): Promise<LintConfig> {
@@ -229,7 +245,9 @@ export default class ProtocolClient {
 
 	public static async ignoreHash(hash: string): Promise<void> {
 		await chrome.runtime.sendMessage({ kind: 'ignoreLint', contextHash: hash });
-		this.lintCache.clear();
+		if (!isLocalModelHash(hash)) {
+			this.lintCache.clear();
+		}
 	}
 
 	public static async openReportError(

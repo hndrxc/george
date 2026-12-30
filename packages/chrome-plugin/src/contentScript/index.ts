@@ -10,13 +10,21 @@ import isSubstack from '../isSubstack';
 import isWordPress from '../isWordPress';
 import ProtocolClient from '../ProtocolClient';
 import { createGoogleDocsBridgeSync, isGoogleDocsPage } from './googleDocs';
+import LocalModel from './llm';
 
 if (isWordPress() || isSubstack()) {
 	ProtocolClient.setDomainEnabled(window.location.hostname, true, false);
 }
 
+const llm = new LocalModel(() => {
+	void fw.update();
+});
+
 const fw = new LintFramework(
-	(text, domain, options) => ProtocolClient.lint(text, domain, options),
+	async (text, domain, options) => {
+		const harper = await ProtocolClient.lint(text, domain, options);
+		return { ...harper, LocalModel: llm.peek(text, domain, harper) };
+	},
 	{
 		ignoreLint: (hash) => ProtocolClient.ignoreHash(hash),
 		getActivationKey: () => ProtocolClient.getActivationKey(),
@@ -43,6 +51,10 @@ const fw = new LintFramework(
 					)
 			: undefined,
 		setRuleEnabled: async (ruleId, enabled) => {
+			if (ruleId === 'LocalModel') {
+				await ProtocolClient.setLocalModelEnabled(enabled);
+				return;
+			}
 			await ProtocolClient.setRuleEnabled(ruleId, enabled);
 			fw.update();
 		},

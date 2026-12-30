@@ -3,6 +3,8 @@ import type { SuggestionAction, UnpackedLintGroups } from 'lint-framework';
 
 export type Request =
 	| LintRequest
+	| GetLocalModelStateRequest
+	| SetLocalModelEnabledRequest
 	| GetConfigRequest
 	| GetStructuredConfigRequest
 	| SetConfigRequest
@@ -46,6 +48,7 @@ export type Request =
 
 export type Response =
 	| LintResponse
+	| GetLocalModelStateResponse
 	| GetConfigResponse
 	| GetStructuredConfigResponse
 	| UnitResponse
@@ -80,6 +83,26 @@ export type LintRequest = {
 export type LintResponse = {
 	kind: 'lints';
 	lints: UnpackedLintGroups;
+};
+
+export type GetLocalModelStateRequest = {
+	kind: 'getLocalModelState';
+	domain: string;
+};
+
+export type LocalModelState = {
+	enabled: boolean;
+	ignoredHashes: string[];
+};
+
+export type GetLocalModelStateResponse = {
+	kind: 'getLocalModelState';
+	state: LocalModelState;
+};
+
+export type SetLocalModelEnabledRequest = {
+	kind: 'setLocalModelEnabled';
+	enabled: boolean;
 };
 
 export type GetConfigRequest = {
@@ -299,6 +322,10 @@ export type IgnoreLintRequest = {
 	kind: 'ignoreLint';
 	contextHash: string;
 };
+
+export function isLocalModelHash(hash: string): boolean {
+	return /^-\d+$/.test(hash);
+}
 
 /** Similar to returning void. */
 export type UnitResponse = {
