@@ -1,0 +1,10 @@
+model,digest,quantization,resident_mib,fully_on_gpu,mixed_flags_36,exact_24,different_24,missed_24,mail_flags_84,mail_median_ms,mail_p95_ms,rewrite_offered_24,rewrite_useful_24,rewrite_meaning_changed_24,rewrite_median_ms,rewrite_p95_ms,stress_offered_12,stress_useful_12,stress_meaning_changed_12,failed_requests
+qwen3.5:2b,0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a,Q8_0,2246,True,0,22,1,1,2,277,396,9,7,0,221,287,5,3,0,0
+qwen3.5:4b,d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04,Q4_K_M,2948,True,2,18,3,3,11,379,548,14,13,1,306,390,9,6,2,0
+qwen3:4b-instruct,0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0,Q4_K_M,2738,True,2,21,1,2,3,239,391,4,1,0,229,319,5,3,0,0
+ministral-3:3b,f04aa1c738f64e13c625b82ae92504fc0260fa6723b509ed1ece0fa188179b1d,Q4_K_M,2582,True,15,15,9,0,40,219,347,13,3,7,183,342,5,0,5,0
+granite4.1:3b,6fd349357287c7ffc9e38189a93b48ea175d24fc566b38f09cfc564fb7f303eb,Q4_K_M,2224,True,4,18,3,3,11,217,355,18,12,2,182,264,8,6,2,0
+phi4-mini:3.8b,78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753,Q4_K_M,2693,True,1,14,4,6,1,222,359,5,3,0,199,337,5,4,0,0
+gemma4:e2b-it-qat,07ea59a474013479c8b6b802bef095c40e964a1d776ba02f264c0e30e1aede0c,Q4_0,1574,True,1,23,0,1,8,193,282,17,15,2,147,207,9,7,1,0
+qwen3.5:4b-q8_0,e15635ee93129fd2086640926e900c37589c5167561104abc3914bd6644c7e07,Q8_0,4697,True,1,20,3,1,3,451,704,14,14,0,352,501,10,6,3,0
+gemma4:e4b-it-qat,ee665637121887cf3befff38abbb1be4ee117c7db867d97a67e29049ecd7e15f,Q4_0,2994,True,1,24,0,0,7,330,493,15,12,2,256,345,9,7,1,0

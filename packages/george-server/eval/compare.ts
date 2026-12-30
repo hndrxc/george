@@ -8,13 +8,16 @@ import chat from './chat.ts';
 import type { Example } from './example.ts';
 import mail from './mail.ts';
 import { correctionMetrics, latency } from './metrics.ts';
+import { modelsFor } from './models.ts';
 import publicMail from './publicMail.ts';
 import rewrites from './rewrites.ts';
 import { residency, unload } from './runtime.ts';
 import stress from './stress.ts';
 import technical from './technical.ts';
 
-const { values } = parseArgs({ options: { writing: { type: 'boolean' } } });
+const { values } = parseArgs({
+	options: { writing: { type: 'boolean' }, models: { type: 'string' } },
+});
 const extensionId = 'abcdefghijklmnopabcdefghijklmnop';
 const headers = {
 	Origin: `chrome-extension://${extensionId}`,
@@ -144,16 +147,22 @@ async function compare(model: string) {
 			mixed: await corrections(mixed),
 		};
 		if (!values.writing) return report;
-		return {
+		const fullReport = {
 			...report,
 			heldOut: await corrections(heldOut),
 			rewrites: await rewriteMetrics(rewrites),
 			stress: await rewriteMetrics(stress),
 		};
+		assert.deepEqual(
+			await residency(model),
+			runtime,
+			`Model residency changed while testing ${model}`,
+		);
+		return fullReport;
 	} finally {
 		await server[Symbol.asyncDispose]();
 		if (cached.size) await unload(model);
 	}
 }
 
-for (const model of ['qwen3.5:2b', 'qwen3.5:4b']) console.log(JSON.stringify(await compare(model)));
+for (const model of modelsFor(values.models)) console.log(JSON.stringify(await compare(model)));
