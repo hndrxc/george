@@ -10,7 +10,9 @@ import {
 	isLocalModelHash,
 	type LlmLintRequest,
 	type LlmLintResponse,
+	type LocalModelSettings,
 	type LocalModelState,
+	type LocalModelStatus,
 	type ModelResult,
 	type ModelSentence,
 	type SetDomainStatusResponse,
@@ -79,6 +81,18 @@ export default class ProtocolClient {
 	public static async setLocalModelEnabled(enabled: boolean): Promise<void> {
 		const request: SetLocalModelEnabledRequest = { kind: 'setLocalModelEnabled', enabled };
 		await chrome.runtime.sendMessage(request);
+	}
+
+	public static async getLocalModelSettings(): Promise<LocalModelSettings> {
+		return (await chrome.runtime.sendMessage({ kind: 'getLocalModelSettings' })).settings;
+	}
+
+	public static async setLocalModelName(model: string): Promise<void> {
+		await chrome.runtime.sendMessage({ kind: 'setLocalModelName', model });
+	}
+
+	public static async getLocalModelStatus(): Promise<LocalModelStatus | null> {
+		return (await chrome.runtime.sendMessage({ kind: 'getLocalModelStatus' })).status;
 	}
 
 	public static async llmLint(domain: string, sentences: ModelSentence[]): Promise<ModelResult[]> {

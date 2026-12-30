@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { request } from 'node:http';
+import { createServer, type RequestListener, request } from 'node:http';
 import { type TestContext, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { createGeorgeServer } from '../src/server.ts';
+import { createGeorgeServer, type GeorgeServerOptions } from '../src/server.ts';
 import type { Check, Sentence } from '../src/types.ts';
 
 const extensionId = 'abcdefghijklmnopabcdefghijklmnop';
@@ -11,13 +11,42 @@ const origin = `chrome-extension://${extensionId}`;
 const headers = { origin, 'content-type': 'application/json; charset=utf-8' };
 const sentence = { id: 'a', text: 'I saw there cat.' };
 
-async function start(t: TestContext, check: Check) {
-	const server = createGeorgeServer(extensionId, check);
+async function start(t: TestContext, check: Check, options?: GeorgeServerOptions) {
+	const server = createGeorgeServer(extensionId, { checkForModel: () => check, ...options });
 	await once(server.listen(0, '127.0.0.1'), 'listening');
 	t.after(() => server[Symbol.asyncDispose]());
 	const address = server.address();
 	assert.ok(address && typeof address !== 'string');
 	return `http://127.0.0.1:${address.port}`;
+}
+
+async function startTags(t: TestContext, handler: RequestListener) {
+	const server = createServer(handler);
+	await once(server.listen(0, '127.0.0.1'), 'listening');
+	t.after(async () => {
+		server.closeAllConnections();
+		await server[Symbol.asyncDispose]();
+	});
+	const address = server.address();
+	assert.ok(address && typeof address !== 'string');
+	return address.port;
+}
+
+function tagsHandler(models: string[], hits: { count: number }): RequestListener {
+	return (_req, res) => {
+		hits.count++;
+		res
+			.writeHead(200, { 'Content-Type': 'application/json' })
+			.end(JSON.stringify({ models: models.map((name) => ({ name })) }));
+	};
+}
+
+function postStatus(base: string, body: unknown) {
+	return fetch(`${base}/v1/status`, {
+		method: 'POST',
+		headers,
+		body: JSON.stringify(body),
+	});
 }
 
 function post(base: string, sentences: unknown) {
@@ -178,4 +207,163 @@ test('backend failures return 503 without text or partial results and do not sta
 	assert.deepEqual(await (await post(base, [sentence])).json(), {
 		results: [{ id: 'a', edits: [] }],
 	});
+});
+
+test('selects the configured model and isolates its checker from overrides', async (t) => {
+	const created: string[] = [];
+	const base = await start(t, async () => [], {
+		defaultModel: 'qwen3.5:4b',
+		checkForModel(model) {
+			created.push(model);
+			return async () => [{ start: 0, end: 0, replacement: model }];
+		},
+	});
+	for (const model of [undefined, 'qwen3.5:2b', 'qwen3.5:4b', 'qwen3.5:2b', undefined]) {
+		const response = await fetch(`${base}/v1/check`, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({ sentences: [sentence], model }),
+		});
+		assert.deepEqual(await response.json(), {
+			results: [{ id: 'a', edits: [{ start: 0, end: 0, replacement: model ?? 'qwen3.5:4b' }] }],
+		});
+	}
+	assert.deepEqual(created, ['qwen3.5:4b', 'qwen3.5:2b']);
+});
+
+test('invalid model overrides are rejected before checking or querying Ollama', async (t) => {
+	let calls = 0;
+	const created: string[] = [];
+	const hits = { count: 0 };
+	const tags = await startTags(t, tagsHandler(['qwen3.5:2b'], hits));
+	const base = await start(
+		t,
+		async () => {
+			calls++;
+			return [];
+		},
+		{
+			checkForModel: (model) => {
+				created.push(model);
+				return async () => [];
+			},
+			ollamaPort: tags,
+		},
+	);
+	const invalid: unknown[] = [
+		null,
+		123,
+		'',
+		'qwen3.5:2b:latest',
+		'QWEN3.5:2B',
+		'qwen3.5:2B',
+		'llama3:latest',
+		'qwen3.5:2b ',
+		' qwen3.5:2b',
+		['qwen3.5:2b'],
+		{ name: 'qwen3.5:2b' },
+	];
+	for (const model of invalid) {
+		const checked = await fetch(`${base}/v1/check`, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({ sentences: [sentence], model }),
+		});
+		assert.equal(checked.status, 400);
+		assert.equal((await postStatus(base, { model })).status, 400);
+	}
+	assert.equal(calls, 0);
+	assert.deepEqual(created, []);
+	assert.equal(hits.count, 0);
+	assert.equal((await postStatus(base, { model: 'qwen3.5:2b' })).status, 200);
+	assert.equal(hits.count, 1);
+});
+
+test('status reports the exact installed model including untagged latest', async (t) => {
+	const hits = { count: 0 };
+	const tags = await startTags(
+		t,
+		tagsHandler(['localmodel:latest', 'qwen3.5:2b', 'qwen3.5:4b-extra'], hits),
+	);
+	const base = await start(t, async () => [], {
+		defaultModel: 'localmodel',
+		ollamaPort: tags,
+	});
+	const fallback = await postStatus(base, {});
+	assert.equal(fallback.status, 200);
+	assert.equal(fallback.headers.get('access-control-allow-origin'), origin);
+	assert.deepEqual(await fallback.json(), {
+		ollama: true,
+		model: 'localmodel',
+		available: true,
+	});
+	assert.deepEqual(await (await postStatus(base, { model: 'qwen3.5:2b' })).json(), {
+		ollama: true,
+		model: 'qwen3.5:2b',
+		available: true,
+	});
+	assert.deepEqual(await (await postStatus(base, { model: 'qwen3.5:4b' })).json(), {
+		ollama: true,
+		model: 'qwen3.5:4b',
+		available: false,
+	});
+	assert.equal(hits.count, 3);
+});
+
+test('status reports unavailable when Ollama errors, redirects, hangs or returns invalid JSON', async (t) => {
+	const handlers: RequestListener[] = [
+		(_req, res) => res.writeHead(500).end(),
+		(_req, res) => res.writeHead(302, { Location: '/redirect' }).end(),
+		() => undefined,
+		(_req, res) => res.writeHead(200).end('not json'),
+	];
+	for (const handler of handlers) {
+		const base = await start(t, async () => [], {
+			ollamaPort: await startTags(t, handler),
+			ollamaTimeoutMs: 100,
+		});
+		const response = await postStatus(base, { model: 'qwen3.5:2b' });
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), {
+			ollama: false,
+			model: 'qwen3.5:2b',
+			available: false,
+		});
+	}
+});
+
+test('status requires the exact origin, POST and a JSON object', async (t) => {
+	const hits = { count: 0 };
+	const tags = await startTags(t, tagsHandler(['qwen3.5:2b'], hits));
+	const base = await start(t, async () => [], { ollamaPort: tags });
+	const url = `${base}/v1/status`;
+	const denied = await fetch(url, {
+		method: 'POST',
+		headers: { origin: 'https://example.org', 'content-type': 'application/json' },
+		body: '{}',
+	});
+	assert.equal(denied.status, 403);
+	assert.equal(denied.headers.get('access-control-allow-origin'), null);
+	assert.equal((await fetch(url, { headers: { origin } })).status, 405);
+	assert.equal((await fetch(url, { method: 'POST', headers: { origin }, body: '{}' })).status, 415);
+	for (const body of ['', '{', '[]', 'null', '"qwen3.5:2b"']) {
+		assert.equal((await fetch(url, { method: 'POST', headers, body })).status, 400);
+	}
+	const preflight = await fetch(url, {
+		method: 'OPTIONS',
+		headers: {
+			origin,
+			'access-control-request-method': 'POST',
+			'access-control-request-headers': 'content-type',
+		},
+	});
+	assert.equal(preflight.status, 204);
+	assert.equal(preflight.headers.get('access-control-allow-methods'), 'POST');
+	assert.equal(hits.count, 0);
+	assert.deepEqual(await (await postStatus(base, {})).json(), {
+		ollama: true,
+		model: 'qwen3.5:2b',
+		available: true,
+	});
+	assert.equal(hits.count, 1);
 });

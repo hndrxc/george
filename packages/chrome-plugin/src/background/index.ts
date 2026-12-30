@@ -45,6 +45,8 @@ import {
 	type LintResponse,
 	type LlmLintRequest,
 	type LlmLintResponse,
+	type LocalModelSettings,
+	type LocalModelStatus,
 	type ModelResult,
 	type OpenReportErrorRequest,
 	type PostFormDataRequest,
@@ -244,6 +246,15 @@ function handleRequest(message: Request, sender?: chrome.runtime.MessageSender):
 			return handleLlmLint(message, sender);
 		case 'getLocalModelState':
 			return handleGetLocalModelState(message, sender);
+		case 'getLocalModelSettings':
+			return getLocalModelSettings().then((settings) => ({
+				kind: 'getLocalModelSettings',
+				settings,
+			}));
+		case 'getLocalModelStatus':
+			return getLocalModelStatus().then((status) => ({ kind: 'getLocalModelStatus', status }));
+		case 'setLocalModelName':
+			return chrome.storage.local.set({ localModelName: message.model }).then(createUnitResponse);
 		case 'setLocalModelEnabled':
 			return chrome.storage.local
 				.set({ localModelEnabled: message.enabled === true })
@@ -418,24 +429,52 @@ function getParentDomain(sender?: chrome.runtime.MessageSender): string | null {
 	}
 }
 
+async function getLocalModelSettings(): Promise<LocalModelSettings> {
+	const { localModelEnabled, localModelName } = await chrome.storage.local.get({
+		localModelEnabled: true,
+		localModelName: '',
+	});
+	return { enabled: localModelEnabled === true, model: localModelName };
+}
+
+function requestGeorge(model: string, sentences?: LlmLintRequest['sentences']) {
+	return fetch(`http://127.0.0.1:4747/v1/${sentences ? 'check' : 'status'}`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ model: model || undefined, sentences }),
+		credentials: 'omit',
+		redirect: 'error',
+		signal: AbortSignal.timeout(sentences ? 120_000 : 4000),
+	});
+}
+
+async function getLocalModelStatus(): Promise<LocalModelStatus | null> {
+	const { model } = await getLocalModelSettings();
+	try {
+		const response = await requestGeorge(model);
+		if (!response.ok) return null;
+		const status = await response.json();
+		return typeof status?.model === 'string' &&
+			typeof status.ollama === 'boolean' &&
+			typeof status.available === 'boolean'
+			? status
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 async function handleLlmLint(
 	req: LlmLintRequest,
 	sender?: chrome.runtime.MessageSender,
 ): Promise<LlmLintResponse> {
 	const empty: LlmLintResponse = { kind: 'llmLint', results: [] };
 	if (!(await shouldLintForRequest(req, sender))) return empty;
-	const { localModelEnabled } = await chrome.storage.local.get({ localModelEnabled: true });
-	if (localModelEnabled !== true) return empty;
+	const { enabled, model } = await getLocalModelSettings();
+	if (!enabled) return empty;
 
 	try {
-		const response = await fetch('http://127.0.0.1:4747/v1/check', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ sentences: req.sentences }),
-			credentials: 'omit',
-			redirect: 'error',
-			signal: AbortSignal.timeout(120_000),
-		});
+		const response = await requestGeorge(model, req.sentences);
 		if (!response.ok) return empty;
 
 		const data: { results: ModelResult[] } = await response.json();

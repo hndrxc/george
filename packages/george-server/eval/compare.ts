@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createChecker } from '../src/checker.ts';
 import { createGeorgeServer } from '../src/server.ts';
 import type { Edit, Sentence } from '../src/types.ts';
 import chat from './chat.ts';
@@ -32,7 +31,7 @@ function apply(text: string, edits: Edit[]) {
 
 async function compare(model: string) {
 	const extensionId = 'abcdefghijklmnopabcdefghijklmnop';
-	const server = createGeorgeServer(extensionId, createChecker(model));
+	const server = createGeorgeServer(extensionId, { defaultModel: model });
 	await once(server.listen(0, '127.0.0.1'), 'listening');
 	const address = server.address();
 	assert(address && typeof address !== 'string');

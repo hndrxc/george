@@ -1,8 +1,21 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createChecker } from './checker.ts';
 import type { Check, Sentence } from './types.ts';
+
+export type GeorgeServerOptions = {
+	defaultModel?: string;
+	checkForModel?: (model: string) => Check;
+	ollamaPort?: number;
+	ollamaTimeoutMs?: number;
+};
 
 const maxBytes = 128 * 1024;
 const jsonHeaders = { 'Content-Type': 'application/json' };
+const routes: Record<string, string> = {
+	'/health': 'GET',
+	'/v1/check': 'POST',
+	'/v1/status': 'POST',
+};
 
 function isSentence(value: unknown): value is Sentence {
 	return (
@@ -17,7 +30,9 @@ function isSentence(value: unknown): value is Sentence {
 	);
 }
 
-async function readBatch(req: IncomingMessage): Promise<Sentence[] | 400 | 413> {
+async function readBody(
+	req: IncomingMessage,
+): Promise<{ model?: string; sentences?: unknown } | 400 | 413> {
 	if (Number(req.headers['content-length']) > maxBytes) return 413;
 
 	const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -29,17 +44,38 @@ async function readBatch(req: IncomingMessage): Promise<Sentence[] | 400 | 413> 
 			if (bytes > maxBytes) return 413;
 			body += decoder.decode(chunk, { stream: true });
 		}
-		const sentences: unknown = JSON.parse(body + decoder.decode())?.sentences;
-		if (!Array.isArray(sentences) || sentences.length > 32 || !sentences.every(isSentence))
+		const data = JSON.parse(body + decoder.decode());
+		if (!data || typeof data !== 'object' || Array.isArray(data)) return 400;
+		if (data.model !== undefined && data.model !== 'qwen3.5:2b' && data.model !== 'qwen3.5:4b')
 			return 400;
-		return sentences;
+		return data;
 	} catch {
 		return 400;
 	}
 }
 
-export function createGeorgeServer(extensionId: string, check: Check): Server {
+async function statusFor(model: string, options: GeorgeServerOptions) {
+	const offline = { ollama: false, model, available: false };
+	try {
+		const response = await fetch(`http://127.0.0.1:${options.ollamaPort ?? 11434}/api/tags`, {
+			redirect: 'error',
+			signal: AbortSignal.timeout(options.ollamaTimeoutMs ?? 2000),
+		});
+		if (!response.ok) return offline;
+		const { models } = (await response.json()) as { models?: unknown };
+		if (!Array.isArray(models)) return offline;
+		const name = model.includes(':') ? model : `${model}:latest`;
+		return { ollama: true, model, available: models.some((entry) => entry?.name === name) };
+	} catch {
+		return offline;
+	}
+}
+
+export function createGeorgeServer(extensionId: string, options: GeorgeServerOptions = {}): Server {
 	const origin = `chrome-extension://${extensionId}`;
+	const defaultModel = options.defaultModel ?? 'qwen3.5:2b';
+	const checkForModel = options.checkForModel ?? createChecker;
+	const checkers = new Map<string, Check>();
 	let queue = Promise.resolve();
 
 	return createServer(async (req, res) => {
@@ -47,7 +83,7 @@ export function createGeorgeServer(extensionId: string, check: Check): Server {
 		res.setHeader('Access-Control-Allow-Origin', origin);
 		res.setHeader('Cache-Control', 'no-store');
 
-		const method = req.url === '/health' ? 'GET' : req.url === '/v1/check' ? 'POST' : null;
+		const method = routes[req.url ?? ''];
 		if (!method) return res.writeHead(404).end();
 		if (req.method === 'OPTIONS') {
 			const headers = req.headers['access-control-request-headers'];
@@ -70,13 +106,27 @@ export function createGeorgeServer(extensionId: string, check: Check): Server {
 			return res.writeHead(415).end();
 		}
 
-		const sentences = await readBatch(req);
-		if (sentences === 413) return res.writeHead(413, { Connection: 'close' }).end();
-		if (sentences === 400) return res.writeHead(400).end();
+		const body = await readBody(req);
+		if (body === 413) return res.writeHead(413, { Connection: 'close' }).end();
+		if (body === 400) return res.writeHead(400).end();
+		const model = body.model ?? defaultModel;
+		if (req.url === '/v1/status') {
+			const status = await statusFor(model, options);
+			return res.writeHead(200, jsonHeaders).end(JSON.stringify(status));
+		}
+		const { sentences } = body;
+		if (!Array.isArray(sentences) || sentences.length > 32 || !sentences.every(isSentence)) {
+			return res.writeHead(400).end();
+		}
 
 		queue = queue.then(async () => {
 			const results = [];
 			try {
+				let check = checkers.get(model);
+				if (!check) {
+					check = checkForModel(model);
+					checkers.set(model, check);
+				}
 				for (const sentence of sentences) {
 					if (res.destroyed) return;
 					results.push({ id: sentence.id, edits: await check(sentence) });

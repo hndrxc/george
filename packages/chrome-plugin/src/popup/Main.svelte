@@ -4,6 +4,7 @@ import { Button } from 'components';
 import Fa from 'svelte-fa';
 import generateGreeting from '../generateGreeting';
 import ProtocolClient from '../ProtocolClient';
+import LocalModel from './LocalModel.svelte';
 
 let { onReviewDomain }: { onReviewDomain: (works: boolean, domain: string) => void } = $props();
 
@@ -154,6 +155,8 @@ function daysSince(date: Date): number {
 
             </div>
         </section>
+
+        <LocalModel />
 
         {#if !isFirefox && installDate != null && daysSince(installDate) > 14 && hasBeenReviewed === false}
             <section class="flex shrink-0 flex-row items-center justify-between gap-3 bg-primary px-5 py-3 text-black">

@@ -1,6 +1,7 @@
 import type { UnpackedLint, UnpackedLintGroups } from 'lint-framework';
 import ProtocolClient from '../ProtocolClient';
 import type { ModelSentence } from '../protocol';
+import { isGoogleDocsPage } from './googleDocs';
 import { projectEdits } from './modelEdits';
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
@@ -37,6 +38,7 @@ export default class LocalModel {
 			if (area !== 'local' || !this.state) return;
 			if (
 				changes.localModelEnabled ||
+				changes.localModelName ||
 				changes.defaultEnable ||
 				Object.keys(changes).some((key) => key.startsWith('domainStatus '))
 			) {
@@ -113,6 +115,7 @@ export default class LocalModel {
 		const results: UnpackedLint[] = [];
 		let batch: Map<Entry, ModelSentence> | undefined;
 		let groups: UnpackedLint[][] | undefined;
+		const occurrences = isGoogleDocsPage() ? new Map<string, number>() : undefined;
 		let previous = '';
 		for (const { segment, index } of sentences.segment(text)) {
 			const sentence = segment.trim();
@@ -120,7 +123,14 @@ export default class LocalModel {
 			const before = previous.slice(-1000);
 			previous = sentence;
 			if (sentence.length > 1600) continue;
-			const key = `${before.length}:${before}${sentence}`;
+			let key: string;
+			if (occurrences) {
+				const ordinal = occurrences.get(sentence) ?? 0;
+				occurrences.set(sentence, ordinal + 1);
+				key = `${ordinal}:${sentence}`;
+			} else {
+				key = `${before.length}:${before}${sentence}`;
+			}
 			const entry = this.entries.get(key);
 			if (!entry || now - entry.lastSeen >= forgetMs) {
 				if (!hasFourWords(sentence)) continue;

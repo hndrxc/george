@@ -6,6 +6,9 @@ export type Request =
 	| LlmLintRequest
 	| GetLocalModelStateRequest
 	| SetLocalModelEnabledRequest
+	| { kind: 'getLocalModelSettings' }
+	| { kind: 'setLocalModelName'; model: string }
+	| { kind: 'getLocalModelStatus' }
 	| GetConfigRequest
 	| GetStructuredConfigRequest
 	| SetConfigRequest
@@ -51,6 +54,8 @@ export type Response =
 	| LintResponse
 	| LlmLintResponse
 	| GetLocalModelStateResponse
+	| { kind: 'getLocalModelSettings'; settings: LocalModelSettings }
+	| { kind: 'getLocalModelStatus'; status: LocalModelStatus | null }
 	| GetConfigResponse
 	| GetStructuredConfigResponse
 	| UnitResponse
@@ -118,6 +123,17 @@ export type LlmLintResponse = {
 export type GetLocalModelStateRequest = {
 	kind: 'getLocalModelState';
 	domain: string;
+};
+
+export type LocalModelSettings = {
+	enabled: boolean;
+	model: string;
+};
+
+export type LocalModelStatus = {
+	ollama: boolean;
+	model: string;
+	available: boolean;
 };
 
 export type LocalModelState = {

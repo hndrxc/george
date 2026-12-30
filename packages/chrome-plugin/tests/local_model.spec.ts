@@ -1,6 +1,5 @@
-import type { BrowserContext, Page } from '@playwright/test';
-import type { ModelEdit, ModelSentence } from '../src/protocol';
 import { expect, test } from './fixtures';
+import { desertEdits, highlight, installModel, waitForRequest } from './modelTestUtils';
 import {
 	clickHarperHighlight,
 	getBackground,
@@ -9,81 +8,8 @@ import {
 	waitForHighlightsToSettle,
 } from './testUtils';
 
-const MODEL_URL = 'http://127.0.0.1:4747/v1/check';
 const cake = 'We had cake for desert.';
 const pie = 'We had pie for desert.';
-
-type Responder = (sentence: ModelSentence) => ModelEdit[];
-
-function desertEdits(sentence: ModelSentence): ModelEdit[] {
-	const edits: ModelEdit[] = [];
-	for (
-		let at = sentence.text.indexOf('desert');
-		at >= 0;
-		at = sentence.text.indexOf('desert', at + 6)
-	) {
-		edits.push({ start: at, end: at + 6, replacement: 'dessert' });
-	}
-	return edits;
-}
-
-type ModelStub = {
-	sentences: () => ModelSentence[];
-	release: () => void;
-};
-
-async function installModel(
-	context: BrowserContext,
-	options: { hold?: boolean; abort?: boolean; respond?: Responder } = {},
-): Promise<ModelStub> {
-	const requests: ModelSentence[][] = [];
-	const gate = Promise.withResolvers<void>();
-	const respond = options.respond ?? desertEdits;
-	await context.route(MODEL_URL, async (route) => {
-		const request = route.request();
-		const origin = request.headers().origin;
-		const cors = {
-			'access-control-allow-origin': origin,
-			'access-control-allow-methods': 'POST',
-			'access-control-allow-headers': 'content-type',
-		};
-		if (request.method() === 'OPTIONS') {
-			await route.fulfill({ status: 204, headers: cors });
-			return;
-		}
-		const { sentences }: { sentences: ModelSentence[] } = request.postDataJSON();
-		requests.push(sentences);
-		if (options.abort) {
-			await route.abort();
-			return;
-		}
-		if (options.hold) await gate.promise;
-		const results = sentences.map((sentence) => ({
-			id: sentence.id,
-			edits: respond(sentence),
-		}));
-		await route.fulfill({
-			status: 200,
-			contentType: 'application/json',
-			headers: cors,
-			body: JSON.stringify({ results }),
-		});
-	});
-	return {
-		sentences: () => requests.flat(),
-		release: () => gate.resolve(),
-	};
-}
-
-async function waitForRequest(stub: ModelStub, predicate: (sentence: ModelSentence) => boolean) {
-	await expect
-		.poll(() => stub.sentences().some(predicate), { timeout: 10000, intervals: [100] })
-		.toBe(true);
-}
-
-function highlight(page: Page, text: string) {
-	return page.locator(`#harper-highlight[data-problem-text="${text}"]`);
-}
 
 test.skip(
 	({ browserName }) => browserName !== 'chromium',

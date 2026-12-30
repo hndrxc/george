@@ -60,7 +60,7 @@ function openUpdateHelpPage() {
 }
 
 // Per-page heights: compact for the main view, taller for forms.
-const PAGE_HEIGHTS: Record<string, number> = { main: 410, 'report-error': 580 };
+const PAGE_HEIGHTS: Record<string, number> = { main: 540, 'report-error': 580 };
 let heightPx = $derived(PAGE_HEIGHTS[popupState.page] ?? 500);
 const WIDTH_PX = 340;
 
@@ -163,7 +163,7 @@ $effect(() => {
         {/if}
     </div>
 
-    <footer class="flex items-center justify-center gap-6 px-3 py-2 text-sm border-t border-gray-100 rounded-b-lg bg-white/60 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100">
+    <footer class="flex items-center justify-between gap-2 px-3 py-3 text-xs border-t border-gray-100 rounded-b-lg bg-white/60 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100">
         <Link href="https://github.com/Automattic/harper" target="_blank" rel="noopener" class="text-primary">GitHub</Link>
         <Link href="https://discord.com/invite/JBqcAaKrzQ" target="_blank" rel="noopener" class="text-primary">Discord</Link>
         <Link href="https://writewithharper.com" target="_blank" rel="noopener" class="text-primary">Discover</Link>

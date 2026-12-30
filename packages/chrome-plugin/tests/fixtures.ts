@@ -44,7 +44,7 @@ const test = base.extend<Record<never, never>, { pathToExtension: string }>({
 			});
 
 			try {
-				await context.route('http://127.0.0.1:4747/v1/check', (route) => route.abort());
+				await context.route('http://127.0.0.1:4747/v1/*', (route) => route.abort());
 
 				// The install tab can steal focus and pause Firefox's animation frames.
 				// Stub its network load, then close it before creating the test page.

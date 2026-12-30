@@ -211,13 +211,23 @@ function scan() {
 		const isQuillEditor = element.classList.contains('ql-editor');
 		// Allow Gmail and Outlook compose fields even when they disable browser spellcheck.
 		const isGmail = window.location.hostname === 'mail.google.com';
-		const isWebmail = isGmail || window.location.hostname === 'outlook.live.com';
+		const isOutlook = [
+			'outlook.live.com',
+			'outlook.office.com',
+			'outlook.office365.com',
+			'outlook.cloud.microsoft',
+		].includes(window.location.hostname);
+		const isDiscord =
+			window.location.hostname === 'discord.com' &&
+			element.getAttribute('data-slate-editor') === 'true';
 
 		if (
 			element.matches('[role="combobox"]') ||
 			element.getAttribute('data-enable-grammarly') === 'false' ||
 			(element.getAttribute('spellcheck') === 'false' &&
-				!isWebmail &&
+				!isGmail &&
+				!isOutlook &&
+				!isDiscord &&
 				!isLexicalEditor &&
 				!isQuillEditor &&
 				element.getAttribute('data-language') !== 'markdown')
