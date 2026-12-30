@@ -230,7 +230,15 @@ test('selects the configured model and isolates its checker from overrides', asy
 			return async () => [{ start: 0, end: 0, replacement: model }];
 		},
 	});
-	for (const model of [undefined, 'qwen3.5:2b', 'qwen3.5:4b', 'qwen3.5:2b', undefined]) {
+	for (const model of [
+		undefined,
+		'qwen3.5:2b',
+		'qwen3.5:4b',
+		'qwen3.5:4b-q8_0',
+		'gemma4:e2b-it-qat',
+		'qwen3.5:2b',
+		undefined,
+	]) {
 		const response = await fetch(`${base}/v1/check`, {
 			method: 'POST',
 			headers,
@@ -240,7 +248,7 @@ test('selects the configured model and isolates its checker from overrides', asy
 			results: [{ id: 'a', edits: [{ start: 0, end: 0, replacement: model ?? 'qwen3.5:4b' }] }],
 		});
 	}
-	assert.deepEqual(created, ['qwen3.5:4b', 'qwen3.5:2b']);
+	assert.deepEqual(created, ['qwen3.5:4b', 'qwen3.5:2b', 'qwen3.5:4b-q8_0', 'gemma4:e2b-it-qat']);
 });
 
 test('invalid model overrides are rejected before checking or querying Ollama', async (t) => {
@@ -272,6 +280,16 @@ test('invalid model overrides are rejected before checking or querying Ollama', 
 		'llama3:latest',
 		'qwen3.5:2b ',
 		' qwen3.5:2b',
+		'qwen3.5:4b-q8_0:latest',
+		'qwen3.5:4b-q8',
+		'QWEN3.5:4B-Q8_0',
+		'qwen3.5:4b-q8_0 ',
+		'gemma4:e2b-it-qat:latest',
+		'gemma4:e2b',
+		'gemma4:e2b-it',
+		'Gemma4:e2b-it-qat',
+		'gemma4:e2b-it-qat ',
+		'gpt-oss:20b',
 		['qwen3.5:2b'],
 		{ name: 'qwen3.5:2b' },
 	];
@@ -295,7 +313,16 @@ test('status reports the exact installed model including untagged latest', async
 	const hits = { count: 0 };
 	const tags = await startTags(
 		t,
-		tagsHandler(['localmodel:latest', 'qwen3.5:2b', 'qwen3.5:4b-extra'], hits),
+		tagsHandler(
+			[
+				'localmodel:latest',
+				'qwen3.5:2b',
+				'qwen3.5:4b-extra',
+				'qwen3.5:4b-q8_0',
+				'gemma4:e2b-it-qat',
+			],
+			hits,
+		),
 	);
 	const base = await start(t, async () => [], {
 		defaultModel: 'localmodel',
@@ -319,7 +346,17 @@ test('status reports the exact installed model including untagged latest', async
 		model: 'qwen3.5:4b',
 		available: false,
 	});
-	assert.equal(hits.count, 3);
+	assert.deepEqual(await (await postStatus(base, { model: 'qwen3.5:4b-q8_0' })).json(), {
+		ollama: true,
+		model: 'qwen3.5:4b-q8_0',
+		available: true,
+	});
+	assert.deepEqual(await (await postStatus(base, { model: 'gemma4:e2b-it-qat' })).json(), {
+		ollama: true,
+		model: 'gemma4:e2b-it-qat',
+		available: true,
+	});
+	assert.equal(hits.count, 5);
 });
 
 test('status reports unavailable when Ollama errors, redirects, hangs or returns invalid JSON', async (t) => {
@@ -479,6 +516,9 @@ test('rewrite validates text, tone, attempt and model before rewriting', async (
 		{ ...valid, attempt: [1] },
 		{ ...valid, model: 'llama3:latest' },
 		{ ...valid, model: 'qwen3.5:2b ' },
+		{ ...valid, model: 'qwen3.5:4b-q8_0 ' },
+		{ ...valid, model: 'gemma4:e2b-it-qat:latest' },
+		{ ...valid, model: 'gemma4:e2b' },
 		{ ...valid, model: 123 },
 		{ ...valid, model: null },
 	]) {
@@ -521,10 +561,30 @@ test('rewrite returns null without a rewrite and isolates rewriters by model', a
 		).json(),
 		{ rewrite: 'Rewritten with qwen3.5:4b.' },
 	);
+	assert.deepEqual(
+		await (
+			await postRewrite(base, {
+				text: 'Send it.',
+				tone: 'formal',
+				model: 'qwen3.5:4b-q8_0',
+			})
+		).json(),
+		{ rewrite: 'Rewritten with qwen3.5:4b-q8_0.' },
+	);
+	assert.deepEqual(
+		await (
+			await postRewrite(base, {
+				text: 'Send it.',
+				tone: 'formal',
+				model: 'gemma4:e2b-it-qat',
+			})
+		).json(),
+		{ rewrite: 'Rewritten with gemma4:e2b-it-qat.' },
+	);
 	assert.deepEqual(await (await postRewrite(base, { text: 'Send it.', tone: 'shorter' })).json(), {
 		rewrite: null,
 	});
-	assert.deepEqual(created, ['qwen3.5:2b', 'qwen3.5:4b']);
+	assert.deepEqual(created, ['qwen3.5:2b', 'qwen3.5:4b', 'qwen3.5:4b-q8_0', 'gemma4:e2b-it-qat']);
 });
 
 test('rewrite backend failures return 503 without text and do not stall later rewrites', async (t) => {

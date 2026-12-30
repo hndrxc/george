@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { highlight, installModel, waitForRequest } from './modelTestUtils';
-import { setStoredDomainStatus } from './testUtils';
+import { clickHarperHighlight, setStoredDomainStatus } from './testUtils';
 
 const cake = 'We had cake for desert.';
 
@@ -60,6 +60,28 @@ test('Discord Slate compose box highlights a local correction across split leave
 	);
 	await expect(highlight(page, 'desert')).toBeVisible();
 	expect(stub.sentences().map(({ text }) => text)).toEqual([cake]);
+});
+
+test('Gmail highlights and applies a local correction only in the unquoted draft across nested spans', async ({
+	context,
+	page,
+}) => {
+	const stub = await installModel(context);
+	await setStoredDomainStatus(context, 'mail.google.com', true);
+	await routeHtml(
+		page,
+		'https://mail.google.com/mail/u/0/george-test-reply',
+		`<div id="gmail-compose" contenteditable="true" spellcheck="false" role="textbox" aria-label="Message Body" aria-multiline="true" tabindex="0" style="min-height: 120px"><div id="gmail-draft"><span>We had </span><strong><span>cake</span></strong><span> for </span><em><span>desert</span></em><span>.</span></div><div id="gmail-quote" class="gmail_quote"><div>On Tuesday, Sam wrote:</div><blockquote><div>We had pie for desert.</div></blockquote></div></div>`,
+	);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await expect(highlight(page, 'desert')).toHaveCount(1);
+	expect(stub.sentences().map(({ text }) => text)).toEqual([cake]);
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(page.locator('#gmail-draft')).toHaveText('We had cake for dessert.');
+	await expect(page.locator('#gmail-quote')).toContainText('We had pie for desert.');
+	await expect(page.locator('#gmail-quote')).not.toContainText('dessert');
+	await expect(highlight(page, 'desert')).toHaveCount(0);
 });
 
 const GOOGLE_DOCS_URL = 'https://docs.google.com/document/d/george-local-model-test/edit';

@@ -130,6 +130,8 @@ onMount(async () => {
 				<option value="">Server default</option>
 				<option value="qwen3.5:2b">qwen3.5:2b</option>
 				<option value="qwen3.5:4b">qwen3.5:4b</option>
+				<option value="qwen3.5:4b-q8_0">qwen3.5:4b-q8_0</option>
+				<option value="gemma4:e2b-it-qat">gemma4:e2b-it-qat</option>
 			</select>
 		</div>
 		<button

@@ -21,7 +21,7 @@ type ServerState = {
 async function installGeorge(context: BrowserContext, state?: Partial<ServerState>) {
 	const server: ServerState = {
 		ollama: true,
-		installed: ['qwen3.5:2b', 'qwen3.5:4b'],
+		installed: ['qwen3.5:2b', 'qwen3.5:4b', 'qwen3.5:4b-q8_0', 'gemma4:e2b-it-qat'],
 		serverDefault: 'qwen3.5:2b',
 		abortStatus: false,
 		...state,
@@ -111,6 +111,32 @@ test('changing the model refreshes status and is sent to /v1/check', async ({ co
 	await expect(desertHighlight(page)).toBeVisible();
 	expect(stub.requests.at(-1)?.model).toBe('qwen3.5:4b');
 });
+
+for (const model of ['qwen3.5:4b-q8_0', 'gemma4:e2b-it-qat']) {
+	test(`selecting ${model} persists, refreshes status and is sent to /v1/check`, async ({
+		context,
+		page,
+	}) => {
+		const stub = await installGeorge(context);
+		await openMainPopup(context, page);
+		await expect(modelStatus(page)).toContainText('Ready', { timeout: 30000 });
+
+		await modelSelect(page).selectOption(model);
+		await expect.poll(() => storedSettings(context)).toEqual({ enabled: true, model });
+		await expect(modelStatus(page)).toContainText('Ready');
+		await expect(modelStatus(page)).toContainText(model);
+		await expect(modelStatus(page)).not.toContainText('Server default');
+
+		await openMainPopup(context, page);
+		await expect(modelSelect(page)).toHaveValue(model);
+		await expect(modelStatus(page)).toContainText(model);
+
+		await page.goto('http://localhost:8081/simple_textarea.html');
+		await getTextarea(page).fill(cake);
+		await expect(desertHighlight(page)).toBeVisible();
+		expect(stub.requests.at(-1)?.model).toBe(model);
+	});
+}
 
 test('local toggle is independent of Harper and the selected model', async ({ context, page }) => {
 	const stub = await installGeorge(context);

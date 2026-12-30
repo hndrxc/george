@@ -12,6 +12,7 @@ export type GeorgeServerOptions = {
 };
 
 const maxBytes = 128 * 1024;
+const allowedModels = new Set(['qwen3.5:2b', 'qwen3.5:4b', 'qwen3.5:4b-q8_0', 'gemma4:e2b-it-qat']);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 const routes: Record<string, string> = {
 	'/health': 'GET',
@@ -77,8 +78,7 @@ async function readBody(
 		}
 		const data = JSON.parse(body + decoder.decode());
 		if (!data || typeof data !== 'object' || Array.isArray(data)) return 400;
-		if (data.model !== undefined && data.model !== 'qwen3.5:2b' && data.model !== 'qwen3.5:4b')
-			return 400;
+		if (data.model !== undefined && !allowedModels.has(data.model)) return 400;
 		return data;
 	} catch {
 		return 400;

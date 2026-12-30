@@ -1,0 +1,8 @@
+suite,model,grammar_prompt,clean,flags,public_clean,public_flags,errors,exact,different,missed,mixed_median_ms,mixed_p95_ms,public_median_ms,public_p95_ms,rewrites,offered,useful,meaning_changed,rewrite_median_ms,rewrite_p95_ms,control_check_median_ms,control_check_p95_ms,typing_check_median_ms,typing_check_p95_ms,control_rewrite_median_ms,control_rewrite_p95_ms,typing_rewrite_median_ms,typing_rewrite_p95_ms,vram_mib,failures
+development,gemma4:e2b-it-qat,stock,120,9,84,8,24,23,0,1,241,438,246,368,,,,,,,,,,,,,,,1574,0
+development,gemma4:e2b-it-qat,strict,120,5,84,5,24,23,0,1,329,10635,222,315,,,,,,,,,,,,,,,1574,0
+development,gemma4:e2b-it-qat,minimal,120,1,84,1,24,21,1,2,243,417,218,338,,,,,,,,,,,,,,,1574,0
+independent,gemma4:e2b-it-qat,stock,500,34,100,10,200,181,17,2,172,226,245,366,100,36,27,5,277,372,,,,,,,,,1574,0
+independent,gemma4:e2b-it-qat,strict,500,21,100,9,200,185,13,2,171,207,242,368,,,,,,,221,404,227,398,159,223,160,208,1574,0
+independent,qwen3.5:2b,stock,500,40,100,8,200,157,22,21,204,245,284,427,100,36,19,8,327,482,277,493,281,483,196,256,199,261,2246,0
+independent,qwen3.5:4b-q8_0,stock,500,28,100,6,200,174,21,5,369,443,531,815,100,36,29,3,636,949,543,1027,582,1004,375,518,393,549,4697,0
