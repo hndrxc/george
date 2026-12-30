@@ -43,6 +43,9 @@ import {
 	isLocalModelHash,
 	type LintRequest,
 	type LintResponse,
+	type LlmLintRequest,
+	type LlmLintResponse,
+	type ModelResult,
 	type OpenReportErrorRequest,
 	type PostFormDataRequest,
 	type PostFormDataResponse,
@@ -234,11 +237,11 @@ const defaultDomainsReady = enableDefaultDomains().catch((err) =>
 );
 
 function handleRequest(message: Request, sender?: chrome.runtime.MessageSender): Promise<Response> {
-	console.log(`Handling ${message.kind} request`);
-
 	switch (message.kind) {
 		case 'lint':
 			return handleLint(message, sender);
+		case 'llmLint':
+			return handleLlmLint(message, sender);
 		case 'getLocalModelState':
 			return handleGetLocalModelState(message, sender);
 		case 'setLocalModelEnabled':
@@ -412,6 +415,49 @@ function getParentDomain(sender?: chrome.runtime.MessageSender): string | null {
 		return new URL(url).hostname;
 	} catch {
 		return null;
+	}
+}
+
+async function handleLlmLint(
+	req: LlmLintRequest,
+	sender?: chrome.runtime.MessageSender,
+): Promise<LlmLintResponse> {
+	const empty: LlmLintResponse = { kind: 'llmLint', results: [] };
+	if (!(await shouldLintForRequest(req, sender))) return empty;
+	const { localModelEnabled } = await chrome.storage.local.get({ localModelEnabled: true });
+	if (localModelEnabled !== true) return empty;
+
+	try {
+		const response = await fetch('http://127.0.0.1:4747/v1/check', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ sentences: req.sentences }),
+			credentials: 'omit',
+			redirect: 'error',
+			signal: AbortSignal.timeout(120_000),
+		});
+		if (!response.ok) return empty;
+
+		const data: { results: ModelResult[] } = await response.json();
+		if (!Array.isArray(data?.results) || data.results.length !== req.sentences.length) return empty;
+		for (const [i, result] of data.results.entries()) {
+			const sentence = req.sentences[i];
+			if (result?.id !== sentence.id || !Array.isArray(result.edits)) return empty;
+			for (const edit of result.edits) {
+				if (
+					!Number.isInteger(edit?.start) ||
+					!Number.isInteger(edit.end) ||
+					edit.start < 0 ||
+					edit.start > edit.end ||
+					edit.end > sentence.text.length ||
+					typeof edit.replacement !== 'string'
+				)
+					return empty;
+			}
+		}
+		return { kind: 'llmLint', results: data.results };
+	} catch {
+		return empty;
 	}
 }
 

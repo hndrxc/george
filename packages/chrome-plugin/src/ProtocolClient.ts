@@ -8,7 +8,11 @@ import {
 	type GetLocalModelStateResponse,
 	type Hotkey,
 	isLocalModelHash,
+	type LlmLintRequest,
+	type LlmLintResponse,
 	type LocalModelState,
+	type ModelResult,
+	type ModelSentence,
 	type SetDomainStatusResponse,
 	type SetLocalModelEnabledRequest,
 	type SubmitSuggestionActionRequest,
@@ -75,6 +79,16 @@ export default class ProtocolClient {
 	public static async setLocalModelEnabled(enabled: boolean): Promise<void> {
 		const request: SetLocalModelEnabledRequest = { kind: 'setLocalModelEnabled', enabled };
 		await chrome.runtime.sendMessage(request);
+	}
+
+	public static async llmLint(domain: string, sentences: ModelSentence[]): Promise<ModelResult[]> {
+		const request: LlmLintRequest = { kind: 'llmLint', domain, sentences };
+		try {
+			const response: LlmLintResponse = await chrome.runtime.sendMessage(request);
+			return response?.results ?? [];
+		} catch {
+			return [];
+		}
 	}
 
 	public static async getLintConfig(): Promise<LintConfig> {

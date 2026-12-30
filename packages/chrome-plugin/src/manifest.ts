@@ -25,7 +25,7 @@ export function makeExtensionCSP(isDev: boolean): string {
 		styleSrc.push('http://localhost:5173', 'http://127.0.0.1:*');
 	}
 
-	connectSrc.push('https://writewithharper.com');
+	connectSrc.push('https://writewithharper.com', 'http://127.0.0.1:4747');
 
 	// Assemble the semicolon-delimited CSP
 	return `${[
@@ -94,5 +94,5 @@ export default defineManifest({
 	content_security_policy: {
 		extension_pages: makeExtensionCSP(isDev),
 	},
-	host_permissions: ['https://writewithharper.com/*'],
+	host_permissions: ['https://writewithharper.com/*', 'http://127.0.0.1/*'],
 });

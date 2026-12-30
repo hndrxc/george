@@ -3,6 +3,7 @@ import type { SuggestionAction, UnpackedLintGroups } from 'lint-framework';
 
 export type Request =
 	| LintRequest
+	| LlmLintRequest
 	| GetLocalModelStateRequest
 	| SetLocalModelEnabledRequest
 	| GetConfigRequest
@@ -48,6 +49,7 @@ export type Request =
 
 export type Response =
 	| LintResponse
+	| LlmLintResponse
 	| GetLocalModelStateResponse
 	| GetConfigResponse
 	| GetStructuredConfigResponse
@@ -83,6 +85,34 @@ export type LintRequest = {
 export type LintResponse = {
 	kind: 'lints';
 	lints: UnpackedLintGroups;
+};
+
+export type ModelSentence = {
+	id: string;
+	text: string;
+	before?: string;
+};
+
+export type ModelEdit = {
+	start: number;
+	end: number;
+	replacement: string;
+};
+
+export type ModelResult = {
+	id: string;
+	edits: ModelEdit[];
+};
+
+export type LlmLintRequest = {
+	kind: 'llmLint';
+	domain: string;
+	sentences: ModelSentence[];
+};
+
+export type LlmLintResponse = {
+	kind: 'llmLint';
+	results: ModelResult[];
 };
 
 export type GetLocalModelStateRequest = {

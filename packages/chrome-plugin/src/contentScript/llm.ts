@@ -1,38 +1,36 @@
-import { SuggestionKind } from 'harper.js';
 import type { UnpackedLint, UnpackedLintGroups } from 'lint-framework';
 import ProtocolClient from '../ProtocolClient';
+import type { ModelSentence } from '../protocol';
+import { projectEdits } from './modelEdits';
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
 const words = new Intl.Segmenter('en', { granularity: 'word' });
-const problem = 'desert';
+const stableMs = 800;
+const forgetMs = 3000;
+const batchSize = 8;
 
 type State = { domain: string; enabled?: boolean; ignored?: Set<string> };
-type Candidate = {
-	edits: { offset: number; hash: string }[];
-	readyAt?: number;
-	expiresAt: number;
+type Entry = {
+	firstSeen: number;
+	lastSeen: number;
+	lints?: UnpackedLint[];
 };
 
-function findEdits(sentence: string) {
+function hasFourWords(sentence: string): boolean {
 	let count = 0;
-	const offsets: number[] = [];
-	for (const { segment, index, isWordLike } of words.segment(sentence)) {
-		if (isWordLike) count++;
-		if (segment === problem) offsets.push(index);
+	for (const { isWordLike } of words.segment(sentence)) {
+		if (isWordLike && ++count >= 4) return true;
 	}
-	if (count < 4 || !offsets.length) return;
-
-	let hash = 2166136261;
-	for (let i = 0; i < sentence.length; i++) {
-		hash = Math.imul(hash ^ sentence.charCodeAt(i), 16777619);
-	}
-	return offsets.map((offset) => ({ offset, hash: `-${((hash ^ offset) >>> 0) + 1}` }));
+	return false;
 }
 
 export default class LocalModel {
 	private state?: State;
-	private candidates = new Map<string, Candidate>();
+	private entries = new Map<string, Entry>();
 	private timer?: number;
+	private sending = false;
+	private retryAt = 0;
+	private backoff = 2000;
 
 	constructor(private readonly update: () => void) {
 		chrome.storage.onChanged.addListener((changes, area) => {
@@ -54,8 +52,12 @@ export default class LocalModel {
 
 	private reset() {
 		window.clearTimeout(this.timer);
+		this.timer = undefined;
 		this.state = undefined;
-		this.candidates.clear();
+		this.entries.clear();
+		this.sending = false;
+		this.retryAt = 0;
+		this.backoff = 2000;
 	}
 
 	private async loadState(domain: string) {
@@ -66,81 +68,95 @@ export default class LocalModel {
 			if (this.state !== state) return;
 			state.enabled = enabled;
 			state.ignored ??= new Set(ignoredHashes);
-		} catch (error) {
+			if (!enabled) this.entries.clear();
+		} catch {
 			if (this.state === state) this.reset();
-			console.error('Failed to load local model settings:', error);
-			return;
 		}
-		this.refresh();
 	}
 
-	private refresh = () => {
-		window.clearTimeout(this.timer);
+	private expire = () => {
 		const now = Date.now();
 		let next = Number.POSITIVE_INFINITY;
-		let changed = false;
-		for (const [sentence, candidate] of this.candidates) {
-			if (candidate.expiresAt <= now || this.state?.enabled === false) {
-				this.candidates.delete(sentence);
-				continue;
-			}
-			if (candidate.readyAt !== undefined && candidate.readyAt <= now && this.state?.enabled) {
-				candidate.readyAt = undefined;
-				changed = true;
-			}
-			next = Math.min(next, (this.state?.enabled && candidate.readyAt) || candidate.expiresAt);
+		for (const [key, entry] of this.entries) {
+			const remaining = entry.lastSeen + forgetMs - now;
+			if (remaining <= 0) this.entries.delete(key);
+			else next = Math.min(next, remaining);
 		}
-		if (next !== Number.POSITIVE_INFINITY) this.timer = window.setTimeout(this.refresh, next - now);
-		if (changed) this.update();
+		this.timer =
+			next === Number.POSITIVE_INFINITY ? undefined : window.setTimeout(this.expire, next);
 	};
+
+	private async submit(state: State, batch: Map<Entry, ModelSentence>) {
+		this.sending = true;
+		const results = await ProtocolClient.llmLint(state.domain, Array.from(batch.values()));
+		if (this.state !== state) return;
+		this.sending = false;
+		if (!results.length) {
+			this.retryAt = Date.now() + this.backoff;
+			this.backoff = Math.min(this.backoff * 2, 30_000);
+			return;
+		}
+		this.backoff = 2000;
+		let i = 0;
+		for (const [entry, sentence] of batch) {
+			const { edits } = results[i++];
+			if (Date.now() - entry.lastSeen < forgetMs) entry.lints = projectEdits(sentence.text, edits);
+		}
+		this.update();
+	}
 
 	peek(text: string, domain: string, harperLints: UnpackedLintGroups): UnpackedLint[] {
 		if (this.state && this.state.domain !== domain) this.reset();
-		if (this.state?.enabled === false || !text.includes(problem)) return [];
+		if (this.state?.enabled === false) return [];
 
 		const now = Date.now();
 		const results: UnpackedLint[] = [];
-		const groups = Object.values(harperLints);
-		let added = false;
+		let batch: Map<Entry, ModelSentence> | undefined;
+		let groups: UnpackedLint[][] | undefined;
+		let previous = '';
 		for (const { segment, index } of sentences.segment(text)) {
-			if (!segment.includes(problem)) continue;
 			const sentence = segment.trim();
-			let candidate = this.candidates.get(sentence);
-			if (!candidate || candidate.expiresAt <= now) {
-				const edits = findEdits(sentence);
-				if (!edits) continue;
+			if (!sentence) continue;
+			const before = previous.slice(-1000);
+			previous = sentence;
+			if (sentence.length > 1600) continue;
+			const key = `${before.length}:${before}${sentence}`;
+			const entry = this.entries.get(key);
+			if (!entry || now - entry.lastSeen >= forgetMs) {
+				if (!hasFourWords(sentence)) continue;
 				if (!this.state) void this.loadState(domain);
-				candidate = { edits, readyAt: now + 2000, expiresAt: now + 3000 };
-				this.candidates.set(sentence, candidate);
-				added = true;
+				this.entries.set(key, { firstSeen: now, lastSeen: now });
+				if (this.timer === undefined) this.timer = window.setTimeout(this.expire, forgetMs);
 				continue;
 			}
-			candidate.expiresAt = now + 3000;
-			if (candidate.readyAt !== undefined) continue;
-
-			const base = index + segment.indexOf(sentence);
-			for (const { offset, hash } of candidate.edits) {
-				if (this.state?.ignored?.has(hash)) continue;
-				const start = base + offset;
-				const end = start + problem.length;
+			entry.lastSeen = now;
+			if (!entry.lints) {
 				if (
-					groups.some((lints) => lints.some(({ span }) => span.start < end && start < span.end))
-				) {
+					!this.state?.enabled ||
+					this.sending ||
+					now < this.retryAt ||
+					now - entry.firstSeen < stableMs
+				)
 					continue;
+				batch ??= new Map();
+				if (batch.size < batchSize && !batch.has(entry)) {
+					batch.set(entry, { id: String(batch.size), text: sentence, before });
 				}
-				results.push({
-					source: text,
-					span: { start, end },
-					problem_text: problem,
-					message_html: 'Did you mean <code>dessert</code>?',
-					lint_kind: 'WordChoice',
-					lint_kind_pretty: 'Word Choice',
-					suggestions: [{ kind: SuggestionKind.Replace, replacement_text: 'dessert' }],
-					context_hash: hash,
-				});
+				continue;
+			}
+			if (!entry.lints.length) continue;
+			const base = index + segment.indexOf(sentence);
+			for (const lint of entry.lints) {
+				if (this.state?.ignored?.has(lint.context_hash)) continue;
+				const start = base + lint.span.start;
+				const end = base + lint.span.end;
+				groups ??= Object.values(harperLints);
+				if (groups.some((lints) => lints.some(({ span }) => span.start < end && start < span.end)))
+					continue;
+				results.push({ ...lint, source: text, span: { start, end } });
 			}
 		}
-		if (added) this.refresh();
+		if (batch && this.state) void this.submit(this.state, batch);
 		return results;
 	}
 }

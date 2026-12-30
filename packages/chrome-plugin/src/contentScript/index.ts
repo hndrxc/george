@@ -210,9 +210,8 @@ function scan() {
 		// spellcheck is disabled.
 		const isQuillEditor = element.classList.contains('ql-editor');
 		// Allow Gmail and Outlook compose fields even when they disable browser spellcheck.
-		const isWebmail =
-			window.location.hostname === 'mail.google.com' ||
-			window.location.hostname === 'outlook.live.com';
+		const isGmail = window.location.hostname === 'mail.google.com';
+		const isWebmail = isGmail || window.location.hostname === 'outlook.live.com';
 
 		if (
 			element.matches('[role="combobox"]') ||
@@ -253,7 +252,8 @@ function scan() {
 			if (
 				!(leafElement instanceof HTMLElement) ||
 				!leafElement.isContentEditable ||
-				leafElement.closest('[disabled],[readonly]') != null
+				leafElement.closest('[disabled],[readonly]') != null ||
+				(isGmail && leafElement.closest('.gmail_quote'))
 			) {
 				continue;
 			}

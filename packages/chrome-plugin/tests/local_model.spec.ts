@@ -1,57 +1,274 @@
-import { errors, type Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
+import type { ModelEdit, ModelSentence } from '../src/protocol';
 import { expect, test } from './fixtures';
-import { clickHarperHighlight, getBackground, getTextarea } from './testUtils';
+import {
+	clickHarperHighlight,
+	getBackground,
+	getHarperSuggestionRows,
+	getTextarea,
+	waitForHighlightsToSettle,
+} from './testUtils';
 
+const MODEL_URL = 'http://127.0.0.1:4747/v1/check';
 const cake = 'We had cake for desert.';
 const pie = 'We had pie for desert.';
-const modelDelay = 2000;
+
+type Responder = (sentence: ModelSentence) => ModelEdit[];
+
+function desertEdits(sentence: ModelSentence): ModelEdit[] {
+	const edits: ModelEdit[] = [];
+	for (
+		let at = sentence.text.indexOf('desert');
+		at >= 0;
+		at = sentence.text.indexOf('desert', at + 6)
+	) {
+		edits.push({ start: at, end: at + 6, replacement: 'dessert' });
+	}
+	return edits;
+}
+
+type ModelStub = {
+	sentences: () => ModelSentence[];
+	release: () => void;
+};
+
+async function installModel(
+	context: BrowserContext,
+	options: { hold?: boolean; abort?: boolean; respond?: Responder } = {},
+): Promise<ModelStub> {
+	const requests: ModelSentence[][] = [];
+	const gate = Promise.withResolvers<void>();
+	const respond = options.respond ?? desertEdits;
+	await context.route(MODEL_URL, async (route) => {
+		const request = route.request();
+		const origin = request.headers().origin;
+		const cors = {
+			'access-control-allow-origin': origin,
+			'access-control-allow-methods': 'POST',
+			'access-control-allow-headers': 'content-type',
+		};
+		if (request.method() === 'OPTIONS') {
+			await route.fulfill({ status: 204, headers: cors });
+			return;
+		}
+		const { sentences }: { sentences: ModelSentence[] } = request.postDataJSON();
+		requests.push(sentences);
+		if (options.abort) {
+			await route.abort();
+			return;
+		}
+		if (options.hold) await gate.promise;
+		const results = sentences.map((sentence) => ({
+			id: sentence.id,
+			edits: respond(sentence),
+		}));
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			headers: cors,
+			body: JSON.stringify({ results }),
+		});
+	});
+	return {
+		sentences: () => requests.flat(),
+		release: () => gate.resolve(),
+	};
+}
+
+async function waitForRequest(stub: ModelStub, predicate: (sentence: ModelSentence) => boolean) {
+	await expect
+		.poll(() => stub.sentences().some(predicate), { timeout: 10000, intervals: [100] })
+		.toBe(true);
+}
 
 function highlight(page: Page, text: string) {
 	return page.locator(`#harper-highlight[data-problem-text="${text}"]`);
 }
 
+test.skip(
+	({ browserName }) => browserName !== 'chromium',
+	'Requires Chromium worker interception.',
+);
+
 test.beforeEach(async ({ page }) => {
 	await page.goto('http://localhost:8081/simple_textarea.html');
 });
 
-test('Harper keeps checking new typing while the local suggestion is pending', async ({ page }) => {
-	const editor = getTextarea(page);
-	const desert = highlight(page, 'desert');
-	const start = performance.now();
-	await editor.fill(`${cake}\nThis is an test.`);
-	await expect(highlight(page, 'an')).toBeVisible({ timeout: modelDelay });
-	expect(await desert.count()).toBe(0);
-
-	await editor.pressSequentially(' A mistaek.');
-	await expect(highlight(page, 'mistaek')).toBeVisible({ timeout: modelDelay });
-	expect(await desert.count()).toBe(0);
-	await expect(desert).toBeVisible();
-	expect(performance.now() - start).toBeGreaterThanOrEqual(modelDelay);
-	await expect(highlight(page, 'mistaek')).toBeVisible();
+test('Gmail checks the new reply but not the quoted message', async ({ context, page }) => {
+	const stub = await installModel(context);
+	const url = 'https://mail.google.com/george-test-reply';
+	await page.route(url, (route) =>
+		route.fulfill({
+			contentType: 'text/html',
+			body: `<div contenteditable="true" spellcheck="false"><div>${cake}</div><div class="gmail_quote"><blockquote>${pie}</blockquote></div></div>`,
+		}),
+	);
+	await page.goto(url);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	expect(stub.sentences().map(({ text }) => text)).toEqual([cake]);
 });
 
-test('Only the current text gets a local correction, with native textarea undo', async ({
-	page,
-}) => {
+test('Harper stays immediate while model requests are held', async ({ context, page }) => {
+	const stub = await installModel(context, { hold: true });
 	const editor = getTextarea(page);
 	await editor.fill(`${cake}\nThis is an test.`);
 	await expect(highlight(page, 'an')).toBeVisible();
+	await waitForRequest(stub, (s) => s.text.includes('desert'));
 	expect(await highlight(page, 'desert').count()).toBe(0);
 
-	const prefix = '\u{1D11E} We had cake for dinner.\nWe like desert.\nWe visited two deserts.\n';
-	await editor.fill(prefix + pie);
-	await expect(highlight(page, 'desert')).toHaveCount(1);
-	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
-	await page.getByTitle('Click to replace "desert" with "dessert"').click();
-	await expect(editor).toHaveValue(`${prefix}We had pie for dessert.`);
-	await expect(editor).toBeFocused();
-	await page.keyboard.press('Control+z');
-	await expect(editor).toHaveValue(prefix + pie);
+	await editor.pressSequentially(' A mistaek.');
+	await expect(highlight(page, 'mistaek')).toBeVisible();
+	expect(await highlight(page, 'desert').count()).toBe(0);
+
+	stub.release();
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await expect(highlight(page, 'mistaek')).toBeVisible();
 });
 
-test('Ignoring a local suggestion suppresses only that sentence on recheck', async ({ page }) => {
+test('Harper stays immediate when the model server is unreachable', async ({ context, page }) => {
+	const stub = await installModel(context, { abort: true });
+	const editor = getTextarea(page);
+	await editor.fill(`${cake}\nThis is an test.`);
+	await expect(highlight(page, 'an')).toBeVisible();
+	await waitForRequest(stub, (s) => s.text.includes('desert'));
+	await waitForHighlightsToSettle(page);
+	expect(await highlight(page, 'desert').count()).toBe(0);
+	await expect(editor).toHaveValue(`${cake}\nThis is an test.`);
+});
+
+test('Model requests wait for the text to stabilize', async ({ context, page }) => {
+	const stub = await installModel(context);
+	const editor = getTextarea(page);
+	await editor.fill('We had cake for desert');
+	await editor.pressSequentially('.');
+	const typedAt = Date.now();
+	await waitForRequest(stub, (s) => s.text.includes('desert'));
+	expect(Date.now() - typedAt).toBeGreaterThanOrEqual(750);
+	await expect(highlight(page, 'desert')).toBeVisible();
+});
+
+test('Responses for changed sentences are dropped', async ({ context, page }) => {
+	const stub = await installModel(context, { hold: true });
 	const editor = getTextarea(page);
 	await editor.fill(cake);
+	await waitForRequest(stub, (s) => s.text.trim() === cake);
+	await editor.fill(pie);
+	stub.release();
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await waitForHighlightsToSettle(page);
+	expect(await page.locator('#harper-highlight').count()).toBe(1);
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(editor).toHaveValue('We had pie for dessert.');
+});
+
+test('Identical sentences shifted by earlier text keep the right span', async ({
+	context,
+	page,
+}) => {
+	const stub = await installModel(context, { hold: true });
+	const editor = getTextarea(page);
+	await editor.fill(cake);
+	await waitForRequest(stub, (s) => s.text.trim() === cake);
+	const prefix = 'We like warm pie today. ';
+	await editor.fill(prefix + cake);
+	stub.release();
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await waitForHighlightsToSettle(page);
+	expect(await page.locator('#harper-highlight').count()).toBe(1);
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(editor).toHaveValue(`${prefix}We had cake for dessert.`);
+});
+
+test('Sends each sentence once per context, including short context but not short targets', async ({
+	context,
+	page,
+}) => {
+	const stub = await installModel(context);
+	const editor = getTextarea(page);
+	await editor.fill(`Try this. ${cake}\nTry this. ${cake}`);
+	await expect(highlight(page, 'desert')).toHaveCount(2);
+	expect(stub.sentences().map(({ text, before }) => [text, before])).toEqual([[cake, 'Try this.']]);
+
+	await editor.fill(`Try this. ${cake}\nTry this. ${pie}`);
+	await waitForRequest(stub, (s) => s.text === pie);
+	await expect(highlight(page, 'desert')).toHaveCount(2);
+	expect(stub.sentences().map(({ text }) => text)).toEqual([cake, pie]);
+});
+
+test('UTF-16 offsets land on the intended word and apply undoes cleanly', async ({
+	context,
+	page,
+}) => {
+	await installModel(context);
+	const editor = getTextarea(page);
+	const prefix = '\u{1D11E} We like warm pie today. ';
+	await editor.fill(prefix + cake);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(editor).toHaveValue(`${prefix}We had cake for dessert.`);
+	await expect(editor).toBeFocused();
+	await page.keyboard.press('Control+z');
+	await expect(editor).toHaveValue(prefix + cake);
+});
+
+test('Insertions are widened and deletions apply in place', async ({ context, page }) => {
+	await installModel(context, {
+		respond: (sentence) => {
+			if (sentence.text.includes('cat')) {
+				const at = sentence.text.indexOf('cat');
+				return [{ start: at, end: at, replacement: 'big ' }];
+			}
+			if (sentence.text.includes('blue')) {
+				const at = sentence.text.indexOf('blue');
+				return [{ start: at, end: at + 5, replacement: '' }];
+			}
+			return desertEdits(sentence);
+		},
+	});
+	const editor = getTextarea(page);
+	await editor.fill('I saw the cat today.');
+	await expect(page.locator('#harper-highlight').first()).toBeVisible();
+	expect(await clickHarperHighlight(page)).toBe(true);
+	await getHarperSuggestionRows(page).first().click();
+	await expect(editor).toHaveValue('I saw the big cat today.');
+
+	await editor.fill('We saw a blue boat today.');
+	await expect(highlight(page, 'blue ')).toBeVisible();
+	expect(await clickHarperHighlight(page, 'blue ')).toBe(true);
+	await page.getByTitle('Click to remove "blue "').click();
+	await expect(editor).toHaveValue('We saw a boat today.');
+});
+
+test('Model edits overlapping Harper lints are suppressed', async ({ context, page }) => {
+	const stub = await installModel(context, {
+		respond: (sentence) => {
+			if (sentence.text.includes('an test')) {
+				const at = sentence.text.indexOf('an');
+				return [{ start: at, end: at + 2, replacement: 'a' }];
+			}
+			return desertEdits(sentence);
+		},
+	});
+	const editor = getTextarea(page);
+	await editor.fill(`This is an test. ${cake}`);
+	await waitForRequest(stub, (s) => s.text.includes('an test'));
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await waitForHighlightsToSettle(page);
+	expect(await highlight(page, 'an').count()).toBe(1);
+	expect(await page.locator('#harper-highlight').count()).toBe(2);
+});
+
+test('Ignoring a model suggestion suppresses only that sentence on recheck', async ({
+	context,
+	page,
+}) => {
+	await installModel(context);
+	const editor = getTextarea(page);
+	await editor.fill(cake);
+	await expect(highlight(page, 'desert')).toBeVisible();
 	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
 	await page.getByTitle('Ignore this lint').click();
 	await expect(highlight(page, 'desert')).toHaveCount(0);
@@ -59,18 +276,16 @@ test('Ignoring a local suggestion suppresses only that sentence on recheck', asy
 
 	await page.reload();
 	await editor.fill(`${cake}\n${pie}`);
-	await expect(highlight(page, 'desert')).toHaveCount(1);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await waitForHighlightsToSettle(page);
+	expect(await highlight(page, 'desert').count()).toBe(1);
 	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
 	await page.getByTitle('Click to replace "desert" with "dessert"').click();
 	await expect(editor).toHaveValue(`${cake}\nWe had pie for dessert.`);
 });
 
-test('Disabling the local rule persists independently of Harper', async ({
-	browserName,
-	context,
-	page,
-}) => {
-	test.skip(browserName === 'firefox', 'Firefox does not expose the extension service worker.');
+test('Disabling the model rule persists independently of Harper', async ({ context, page }) => {
+	const stub = await installModel(context);
 	const background = await getBackground(context);
 	const settings = () =>
 		background.evaluate(() =>
@@ -84,6 +299,7 @@ test('Disabling the local rule persists independently of Harper', async ({
 	const before = await settings();
 	const editor = getTextarea(page);
 	await editor.fill(cake);
+	await expect(highlight(page, 'desert')).toBeVisible();
 	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
 	await page.getByTitle('Disable the LocalModel rule').click();
 	const disabled = { ...before, localModelEnabled: false };
@@ -91,10 +307,13 @@ test('Disabling the local rule persists independently of Harper', async ({
 	await expect(highlight(page, 'desert')).toHaveCount(0);
 
 	await page.reload();
+	const sentBeforeReload = stub.sentences().length;
 	await editor.fill(`${pie}\nThis is an test.`);
 	await expect(highlight(page, 'an')).toBeVisible();
-	await expect(highlight(page, 'desert').waitFor({ timeout: modelDelay + 1000 })).rejects.toThrow(
-		errors.TimeoutError,
-	);
+	await editor.pressSequentially(' A mistaek.');
+	await expect(highlight(page, 'mistaek')).toBeVisible();
+	await waitForHighlightsToSettle(page);
+	expect(await highlight(page, 'desert').count()).toBe(0);
+	expect(stub.sentences().length).toBe(sentBeforeReload);
 	expect(await settings()).toEqual(disabled);
 });
