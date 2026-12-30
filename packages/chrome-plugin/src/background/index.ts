@@ -5,8 +5,7 @@ import {
 	LocalLinter,
 	unpackWeirpackBytes,
 } from 'harper.js';
-import { SuggestionAction, type UnpackedLintGroups, unpackLint } from 'lint-framework';
-import type { PopupState } from '../PopupState';
+import { type UnpackedLintGroups, unpackLint } from 'lint-framework';
 import {
 	ActivationKey,
 	type AddToUserDictionaryRequest,
@@ -26,15 +25,11 @@ import {
 	type GetDomainStatusResponse,
 	type GetEnabledDomainsResponse,
 	type GetHotkeyResponse,
-	type GetInstalledOnRequest,
-	type GetInstalledOnResponse,
 	type GetIsolateEnglishResponse,
 	type GetLintDescriptionsRequest,
 	type GetLintDescriptionsResponse,
 	type GetLocalModelStateRequest,
 	type GetLocalModelStateResponse,
-	type GetReviewedRequest,
-	type GetReviewedResponse,
 	type GetStructuredConfigResponse,
 	type GetUserDictionaryResponse,
 	type GetWeirpacksResponse,
@@ -48,9 +43,6 @@ import {
 	type LocalModelSettings,
 	type LocalModelStatus,
 	type ModelResult,
-	type OpenReportErrorRequest,
-	type PostFormDataRequest,
-	type PostFormDataResponse,
 	type RemoveWeirpackRequest,
 	type Request,
 	type ResetDomainRequest,
@@ -65,12 +57,7 @@ import {
 	type SetDomainStatusResponse,
 	type SetHotkeyRequest,
 	type SetIsolateEnglishRequest,
-	type SetReviewedRequest,
 	type SetUserDictionaryRequest,
-	type SubmitSuggestionActionRequest,
-	type SubmitSuggestionActionResponse,
-	type SubmitSuggestionFeedbackRequest,
-	type SubmitSuggestionFeedbackResponse,
 	type UnitResponse,
 	type WeirpackMeta,
 } from '../protocol';
@@ -79,11 +66,12 @@ import { detectBrowserDialect } from './detectDialect';
 console.log('background is running');
 
 chrome.runtime.onInstalled.addListener((details) => {
-	if (details.reason === chrome.runtime.OnInstalledReason.INSTALL) {
-		chrome.runtime.setUninstallURL('https://writewithharper.com/uninstall-browser-extension');
-		chrome.tabs.create({
-			url: 'https://writewithharper.com/install-browser-extension',
-		});
+	if (
+		details.reason === chrome.runtime.OnInstalledReason.INSTALL ||
+		details.reason === chrome.runtime.OnInstalledReason.UPDATE
+	) {
+		chrome.runtime.setUninstallURL('');
+		void chrome.storage.local.remove(['popupState', 'reportTabId', 'installedOn', 'reviewed']);
 	}
 });
 
@@ -91,35 +79,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 	handleRequest(request, sender).then(sendResponse);
 
 	return true;
-});
-
-/** Read the current popup state and the tab that triggered it from storage. */
-async function getReportTabState() {
-	const result = await chrome.storage.local.get(['popupState', 'reportTabId']);
-	return {
-		popupPage: result.popupState?.page as string | undefined,
-		reportTabId: result.reportTabId as number | undefined,
-	};
-}
-
-/** Reset the popup back to the main page, clearing any in-progress report. */
-async function clearReportState(): Promise<void> {
-	await chrome.storage.local.set({ popupState: { page: 'main' } });
-}
-
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-	const { popupPage, reportTabId } = await getReportTabState();
-	if (popupPage === 'report-error' && reportTabId !== tabId) {
-		await clearReportState();
-	}
-});
-
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-	if (!changeInfo.url) return;
-	const { popupPage, reportTabId } = await getReportTabState();
-	if (popupPage === 'report-error' && reportTabId === tabId) {
-		await clearReportState();
-	}
 });
 
 let linter: LocalLinter;
@@ -199,7 +158,6 @@ const defaultEnabledDomainSet = new Set<string>(defaultEnabledDomains);
 let linterReady = getDialect()
 	.then(setDialect)
 	.catch((err) => console.error('Failed to initialize linter:', err));
-setInstalledOnIfMissing();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
 	if (areaName !== 'local') {
@@ -322,23 +280,9 @@ function handleRequest(message: Request, sender?: chrome.runtime.MessageSender):
 			return handleGetHotkey();
 		case 'setHotkey':
 			return handleSetHotkey(message);
-		case 'openReportError':
-			return handleOpenReportError(message, sender);
 		case 'openOptions':
 			chrome.runtime.openOptionsPage();
 			return Promise.resolve(createUnitResponse());
-		case 'postFormData':
-			return handlePostFormData(message);
-		case 'submitSuggestionAction':
-			return handleSubmitSuggestionAction(message);
-		case 'submitSuggestionFeedback':
-			return handleSubmitSuggestionFeedback(message);
-		case 'getInstalledOn':
-			return handleGetInstalledOn(message);
-		case 'getReviewed':
-			return handleGetReviewed(message);
-		case 'setReviewed':
-			return handleSetReviewed(message);
 		case 'getWeirpacks':
 			return handleGetWeirpacks();
 		case 'addWeirpack':
@@ -785,152 +729,6 @@ async function handleSetHotkey(req: SetHotkeyRequest): Promise<UnitResponse> {
 	return createUnitResponse();
 }
 
-async function handleOpenReportError(
-	req: OpenReportErrorRequest,
-	sender?: chrome.runtime.MessageSender,
-): Promise<UnitResponse> {
-	const popupState: PopupState = {
-		page: 'report-error',
-		example: req.example,
-		rule_id: req.rule_id,
-		feedback: req.feedback,
-	};
-
-	await chrome.storage.local.set({ popupState, reportTabId: sender?.tab?.id });
-
-	if (chrome.action?.openPopup) {
-		try {
-			await chrome.action.openPopup();
-		} catch (error) {
-			console.error('Failed to open popup for report error', error);
-		}
-	}
-
-	return createUnitResponse();
-}
-
-async function handlePostFormData(req: PostFormDataRequest): Promise<PostFormDataResponse> {
-	const formData = new FormData();
-	for (const [key, value] of Object.entries(req.formData)) {
-		formData.append(key, value);
-	}
-
-	try {
-		const response = await fetch(req.url, {
-			method: 'POST',
-			body: formData,
-		});
-
-		return { kind: 'postFormData', success: response.ok };
-	} catch (error) {
-		console.error('Failed to post form data', error);
-		return { kind: 'postFormData', success: false };
-	}
-}
-
-/** Fingerprint the original archive bytes, not its filename or Base64 representation. */
-async function hashWeirpack(bytes: BufferSource): Promise<string> {
-	const digest = await crypto.subtle.digest('SHA-256', bytes);
-	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-/** Build the fields shared by both suggestion analytics requests. */
-async function suggestionMetadata(
-	ruleId: string,
-	commit: string,
-	context: unknown,
-): Promise<FormData> {
-	const packs = await getStoredWeirpacks();
-	const hashes = await Promise.all(
-		packs.map(({ bytesBase64 }) => hashWeirpack(base64ToBytes(bytesBase64))),
-	);
-	const body = new FormData();
-	body.set('rule_id', ruleId);
-	body.set('commit_hash', commit);
-	body.set('weirpack_hashes', JSON.stringify(hashes.sort()));
-	if (__SUGGESTION_FEEDBACK__?.includeContext && typeof context === 'string' && context.trim()) {
-		body.set('context', context);
-	}
-	return body;
-}
-
-async function postSuggestionAnalytics(
-	endpoint: 'suggestion-feedback' | 'suggestion-action',
-	body: FormData,
-): Promise<boolean> {
-	const response = await fetch(`https://writewithharper.com/api/${endpoint}`, {
-		method: 'POST',
-		body,
-		credentials: 'omit',
-		redirect: 'error',
-	});
-	return response.ok;
-}
-
-async function handleSubmitSuggestionAction(
-	req: SubmitSuggestionActionRequest,
-): Promise<SubmitSuggestionActionResponse> {
-	const kind = 'submitSuggestionAction';
-	const { ruleId, action } = req;
-	if (
-		!__SUGGESTION_FEEDBACK__?.suggestionActionsEnabled ||
-		typeof ruleId !== 'string' ||
-		!ruleId.trim() ||
-		!Object.values(SuggestionAction).includes(action)
-	)
-		return { kind, success: false };
-
-	try {
-		const body = await suggestionMetadata(ruleId, __SUGGESTION_FEEDBACK__.commit, req.context);
-		body.set('action', action);
-		return { kind, success: await postSuggestionAnalytics('suggestion-action', body) };
-	} catch {
-		return { kind, success: false };
-	}
-}
-
-/** Send only the disclosed metadata and the feedback fields reviewed before submission. */
-async function handleSubmitSuggestionFeedback(
-	req: SubmitSuggestionFeedbackRequest,
-): Promise<SubmitSuggestionFeedbackResponse> {
-	const kind = 'submitSuggestionFeedback';
-	const { ruleId, rating, comment } = req;
-	if (
-		!__SUGGESTION_FEEDBACK__?.starRatingOdds ||
-		typeof ruleId !== 'string' ||
-		!ruleId.trim() ||
-		!Number.isInteger(rating) ||
-		rating < 1 ||
-		rating > 5 ||
-		typeof comment !== 'string'
-	)
-		return { kind, success: false };
-
-	try {
-		const body = await suggestionMetadata(ruleId, __SUGGESTION_FEEDBACK__.commit, req.context);
-		body.set('rating', String(rating));
-		const trimmedComment = comment.trim();
-		if (trimmedComment) body.set('comment', trimmedComment);
-		return { kind, success: await postSuggestionAnalytics('suggestion-feedback', body) };
-	} catch {
-		return { kind, success: false };
-	}
-}
-
-async function handleGetInstalledOn(_req: GetInstalledOnRequest): Promise<GetInstalledOnResponse> {
-	await setInstalledOnIfMissing();
-	return { kind: 'getInstalledOn', installedOn: await getInstalledOn() };
-}
-
-async function handleGetReviewed(_req: GetReviewedRequest): Promise<GetReviewedResponse> {
-	return { kind: 'getReviewed', reviewed: await getReviewed() };
-}
-
-async function handleSetReviewed(req: SetReviewedRequest): Promise<UnitResponse> {
-	await setReviewed(req.reviewed);
-	return createUnitResponse();
-}
-
 async function handleGetWeirpacks(): Promise<GetWeirpacksResponse> {
 	const stored = await getStoredWeirpacks();
 	const weirpacks: WeirpackMeta[] = stored.map((item) => ({
@@ -1241,31 +1039,6 @@ async function getUserDictionary(): Promise<string[]> {
 	const resp = await chrome.storage.local.get({ userDictionary: [] });
 	// `resetDictionary` stores null, which the default above does not replace.
 	return resp.userDictionary ?? [];
-}
-
-/** Record the date the extension was installed, if it's missing. */
-async function setInstalledOnIfMissing(): Promise<void> {
-	const current = await getInstalledOn();
-	if (current !== null) {
-		return;
-	}
-
-	const installedOn = new Date().toISOString();
-	await chrome.storage.local.set({ installedOn });
-}
-
-async function getInstalledOn(): Promise<string | null> {
-	const resp = await chrome.storage.local.get({ installedOn: null });
-	return resp.installedOn;
-}
-
-async function getReviewed(): Promise<boolean> {
-	const resp = await chrome.storage.local.get({ reviewed: false });
-	return Boolean(resp.reviewed);
-}
-
-async function setReviewed(reviewed: boolean): Promise<void> {
-	await chrome.storage.local.set({ reviewed });
 }
 
 type StoredWeirpack = WeirpackMeta & {

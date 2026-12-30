@@ -13,9 +13,9 @@ const isDev = process.env.NODE_ENV == 'development';
 export function makeExtensionCSP(isDev: boolean): string {
 	const scriptSrc = ["'self'", "'wasm-unsafe-eval'"]; // minimum, cannot add more
 	const objectSrc = ["'self'"]; // standard
-	const connectSrc = ["'self'"]; // WebSocket goes here
-	const styleSrc = ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'];
-	const fontSrc = ["'self'", 'https://fonts.gstatic.com', 'data:'];
+	const connectSrc = ["'self'", 'http://127.0.0.1:4747'];
+	const styleSrc = ["'self'", "'unsafe-inline'"];
+	const fontSrc = ["'self'", 'data:'];
 
 	if (isDev) {
 		// `ws://` and `http://` use the same host:port → list both
@@ -24,8 +24,6 @@ export function makeExtensionCSP(isDev: boolean): string {
 		connectSrc.push('http://127.0.0.1:*', 'ws://127.0.0.1:*');
 		styleSrc.push('http://localhost:5173', 'http://127.0.0.1:*');
 	}
-
-	connectSrc.push('https://writewithharper.com', 'http://127.0.0.1:4747');
 
 	// Assemble the semicolon-delimited CSP
 	return `${[
@@ -38,17 +36,18 @@ export function makeExtensionCSP(isDev: boolean): string {
 }
 
 export default defineManifest({
-	name: `Private Grammar & Spell Checker - Harper${isDev ? ' ➡️ Dev' : ''}`,
+	name: isDev ? 'George (Dev)' : 'George',
 	description: packageData.description,
 	version: packageData.version,
 	manifest_version: 3,
 	action: {
 		default_popup: 'popup.html',
+		default_title: 'George',
 	},
 	options_page: 'options.html',
 	browser_specific_settings: {
 		gecko: {
-			id: 'harper@writewithharper.com',
+			id: 'george@hndrxc.github.io',
 			strict_min_version: '146.0',
 		},
 	},
@@ -88,11 +87,15 @@ export default defineManifest({
 		},
 	],
 	icons: {
+		'16': 'george-16.png',
+		'32': 'george-32.png',
+		'48': 'george-48.png',
+		'128': 'george-128.png',
 		'512': 'logo.png',
 	},
 	permissions: ['storage', 'tabs'],
 	content_security_policy: {
 		extension_pages: makeExtensionCSP(isDev),
 	},
-	host_permissions: ['https://writewithharper.com/*', 'http://127.0.0.1/*'],
+	host_permissions: ['http://127.0.0.1/*'],
 });

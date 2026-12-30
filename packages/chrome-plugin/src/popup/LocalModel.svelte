@@ -87,9 +87,10 @@ onMount(async () => {
 	class="shrink-0 border-t border-gray-100 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/50"
 >
 	<div class="flex items-center justify-between gap-3">
-		<span class="text-sm font-medium dark:text-slate-200">
-			Local suggestions
-		</span>
+		<div>
+			<span class="text-sm font-semibold dark:text-slate-200">Local suggestions</span>
+			<p class="text-xs text-slate-600 dark:text-slate-300!">On all enabled sites</p>
+		</div>
 		<button
 			type="button"
 			role="switch"
@@ -98,7 +99,7 @@ onMount(async () => {
 			aria-label="Local suggestions"
 			title={enabled ? 'Turn local suggestions off' : 'Turn local suggestions on'}
 			class="relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary {enabled
-				? 'bg-primary'
+				? 'bg-teal-700 dark:bg-teal-600!'
 				: 'bg-gray-300 dark:bg-slate-700'}"
 			onclick={toggleEnabled}
 		>

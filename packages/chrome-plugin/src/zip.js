@@ -1,9 +1,6 @@
+import { copyFile } from 'node:fs/promises';
 import gulp from 'gulp';
 import zip from 'gulp-zip';
-import { createRequire } from 'module';
-
-const require = createRequire(import.meta.url);
-const manifest = require('../build/manifest.json');
 
 const [, , target] = process.argv;
 if (!target) {
@@ -11,4 +8,6 @@ if (!target) {
 	process.exit(1);
 }
 
+await copyFile('../../LICENSE', 'build/LICENSE');
+await copyFile('LICENSE', 'build/LICENSE-extension');
 gulp.src('build/**', { encoding: false }).pipe(zip(target)).pipe(gulp.dest('package'));

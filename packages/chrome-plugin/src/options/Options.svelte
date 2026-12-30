@@ -13,6 +13,7 @@ import type { DomainStatus, Hotkey, Modifier, WeirpackMeta } from '../protocol';
 import { ActivationKey } from '../protocol';
 import StructuredRuleSettings from './StructuredRuleSettings.svelte';
 
+const extensionId = chrome.runtime.id ?? '';
 let loaded = $state(false);
 let clearingIgnoredSuggestions = $state(false);
 let ignoredSuggestionsStatus = $state('');
@@ -511,6 +512,10 @@ async function removeWeirpack(id: string) {
 }
 </script>
 
+<svelte:head>
+  <title>George Extension Settings</title>
+</svelte:head>
+
 <main class="flex min-h-screen flex-col px-4 py-6 font-sans lg:h-screen lg:overflow-hidden lg:px-8">
   <!-- Skip links: visible only while focused -->
   <a href="#rules-list" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-black">Skip to rules</a>
@@ -520,13 +525,17 @@ async function removeWeirpack(id: string) {
 
   <div class="mx-auto flex min-h-0 w-full max-w-1600 flex-1 flex-col gap-6">
     <!-- Header -->
-    <Card class="flex shrink-0 items-center gap-3.5 p-3">
-      <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gray-100 dark:bg-slate-800">
-        <img src={logo} alt="Harper logo" class="h-6 w-auto" />
+    <Card class="flex shrink-0 flex-wrap items-center gap-3.5 p-3">
+      <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gray-100 dark:bg-slate-800">
+        <img src={logo} alt="George logo" class="h-6 w-auto" />
       </div>
-      <div class="flex flex-col">
-        <h1 class="text-base font-semibold tracking-tight">Harper</h1>
-        <p class="text-xs text-gray-500 dark:text-[#d1d5db]!">Extension Settings</p>
+      <div class="flex min-w-0 flex-col">
+        <h1 class="text-base font-semibold tracking-tight">George</h1>
+        <p class="text-xs text-gray-500 dark:text-[#d1d5db]!">Extension Settings · Powered by Harper</p>
+      </div>
+      <div class="flex min-w-0 flex-col items-start gap-1 text-xs text-slate-600 dark:text-slate-300! sm:ml-auto sm:items-end">
+        <span>Extension ID for local pairing</span>
+        <code class="max-w-full font-mono break-all select-all">{extensionId}</code>
       </div>
     </Card>
 
@@ -658,7 +667,7 @@ async function removeWeirpack(id: string) {
               <div class="flex items-center justify-between gap-4 py-3.5">
                 <div class="flex flex-col">
                   <h3 id="default-enabled-label" class="text-base font-semibold">Enable on New Sites by Default</h3>
-                  <p id="default-enabled-desc" class="text-xs text-gray-600 dark:text-[#d1d5db]!">Automatically run Harper on newly visited websites.</p>
+                  <p id="default-enabled-desc" class="text-xs text-gray-600 dark:text-[#d1d5db]!">Automatically run George on newly visited websites.</p>
                 </div>
 
                 <div class="h-9 w-48 shrink-0 rounded-lg border border-gray-200 p-1 dark:border-slate-700 dark:bg-slate-900">
@@ -705,7 +714,7 @@ async function removeWeirpack(id: string) {
                     Site Preferences ({filteredConfiguredDomains.length})
                   </summary>
                   <p class="text-xs text-gray-600 dark:text-[#d1d5db]!">
-                    Harper starts on the bundled sites by default. Use the checklist to enable or disable
+                    George starts on the bundled sites by default. Use the checklist to enable or disable
                     individual sites, or turn the defaults off and enable them from the popup as you visit
                     each site. Sites marked Default are bundled; anything else is an explicit setting.
                   </p>
@@ -914,7 +923,7 @@ async function removeWeirpack(id: string) {
             <div class="flex items-center justify-between gap-4">
               <p class="text-xs text-gray-600 dark:text-[#d1d5db]!">
                 Upload custom <code>.weirpack</code> rule packs.
-                <a href="https://writewithharper.com/docs/weir#Weirpacks" target="_blank" rel="noopener" class="text-primary hover:underline">
+                <a href="https://writewithharper.com/docs/weir#Weirpacks" target="_blank" rel="noopener noreferrer" class="text-teal-700 dark:text-teal-300! hover:underline">
                   What is a Weirpack?
                 </a>
               </p>

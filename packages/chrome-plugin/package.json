@@ -1,9 +1,9 @@
 {
 	"name": "chrome-plugin",
-	"displayName": "chrome-plugin",
+	"displayName": "George",
 	"version": "3.5.0",
-	"author": "no one",
-	"description": "The private grammar checker for 21st Century English",
+	"author": "hndrxc",
+	"description": "Private writing suggestions powered by Harper and an optional local model. Your writing stays on your device.",
 	"type": "module",
 	"license": "Apache-2.0",
 	"keywords": [
@@ -23,8 +23,8 @@
 		"check:config": "tsc --noEmit --project tsconfig.node.json",
 		"check:svelte": "svelte-check --tsconfig ./tsconfig.json",
 		"preview": "vite preview",
-		"zip-for-chrome": "TARGET_BROWSER=chrome npm run build && node src/zip.js harper-chrome-plugin.zip",
-		"zip-for-firefox": "TARGET_BROWSER=firefox npm run build && node src/zip.js harper-firefox-plugin.zip",
+		"zip-for-chrome": "TARGET_BROWSER=chrome npm run build && node src/zip.js george-chrome.zip",
+		"zip-for-firefox": "TARGET_BROWSER=firefox npm run build && node src/zip.js george-firefox.zip",
 		"test": "playwright test --headed"
 	},
 	"devDependencies": {

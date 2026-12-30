@@ -1,11 +1,5 @@
 import '@webcomponents/custom-elements';
-import {
-	getClosestBlockAncestor,
-	isVisible,
-	LintFramework,
-	leafNodes,
-	type UnpackedLint,
-} from 'lint-framework';
+import { getClosestBlockAncestor, isVisible, LintFramework, leafNodes } from 'lint-framework';
 import isSubstack from '../isSubstack';
 import isWordPress from '../isWordPress';
 import ProtocolClient from '../ProtocolClient';
@@ -32,24 +26,6 @@ const fw = new LintFramework(
 		getDelay: () => ProtocolClient.getDelay(),
 		openOptions: () => ProtocolClient.openOptions(),
 		addToUserDictionary: (words) => ProtocolClient.addToUserDictionary(words),
-		reportError: (lint: UnpackedLint, ruleId: string) =>
-			ProtocolClient.openReportError(lintContext(lint), ruleId, ''),
-		feedback:
-			__SUGGESTION_FEEDBACK__ && __SUGGESTION_FEEDBACK__.starRatingOdds > 0
-				? {
-						starRatingOdds: __SUGGESTION_FEEDBACK__.starRatingOdds,
-						contextForLint: __SUGGESTION_FEEDBACK__.includeContext ? lintContext : undefined,
-						submit: ProtocolClient.submitSuggestionFeedback,
-					}
-				: undefined,
-		submitSuggestionAction: __SUGGESTION_FEEDBACK__?.suggestionActionsEnabled
-			? (ruleId, action, lint) =>
-					ProtocolClient.submitSuggestionAction(
-						ruleId,
-						action,
-						__SUGGESTION_FEEDBACK__?.includeContext ? lintContext(lint) : undefined,
-					)
-			: undefined,
 		setRuleEnabled: async (ruleId, enabled) => {
 			if (ruleId === 'LocalModel') {
 				await ProtocolClient.setLocalModelEnabled(enabled);
@@ -67,16 +43,6 @@ ProtocolClient.getOpenSuggestionsOnHover()
 	.catch((error) => console.error('Failed to load suggestion hover setting:', error));
 
 const syncGoogleDocsBridge = createGoogleDocsBridgeSync(fw);
-
-/** Use the flagged text and up to 15 characters on each side, as in manual lint reports. */
-function lintContext({ source, span: { start, end } }: UnpackedLint): string {
-	const normalizedStart = Math.max(0, Math.min(start, source.length));
-	const normalizedEnd = Math.max(normalizedStart, Math.min(end, source.length));
-	const contextStart = Math.max(0, normalizedStart - 15);
-	const contextEnd = Math.min(source.length, normalizedEnd + 15);
-
-	return source.slice(contextStart, contextEnd);
-}
 
 // Firefox suspends an idle event page after 30 seconds. One ping every 20 seconds from the top
 // frame of each tab keeps it alive; pinging from every frame on every tick costs real CPU on pages

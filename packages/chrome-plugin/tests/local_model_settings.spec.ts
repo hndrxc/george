@@ -50,10 +50,6 @@ async function installGeorge(context: BrowserContext, state?: Partial<ServerStat
 }
 
 async function openMainPopup(context: BrowserContext, page: Page) {
-	const background = await getBackground(context);
-	await background.evaluate(async () => {
-		await chrome.storage.local.set({ popupState: { page: 'main' } });
-	});
 	await openExtensionPage(context, page, 'popup.html');
 }
 

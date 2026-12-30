@@ -1,5 +1,5 @@
 import type { Dialect, LintConfig, LintOptions, StructuredLintConfig } from 'harper.js';
-import type { SuggestionAction, UnpackedLintGroups } from 'lint-framework';
+import type { UnpackedLintGroups } from 'lint-framework';
 
 export type Request =
 	| LintRequest
@@ -39,13 +39,6 @@ export type Request =
 	| GetHotkeyRequest
 	| SetHotkeyRequest
 	| OpenOptionsRequest
-	| GetInstalledOnRequest
-	| GetReviewedRequest
-	| SetReviewedRequest
-	| OpenReportErrorRequest
-	| PostFormDataRequest
-	| SubmitSuggestionActionRequest
-	| SubmitSuggestionFeedbackRequest
 	| GetWeirpacksRequest
 	| AddWeirpackRequest
 	| RemoveWeirpackRequest;
@@ -73,11 +66,6 @@ export type Response =
 	| GetUserDictionaryResponse
 	| GetHotkeyResponse
 	| GetActivationKeyResponse
-	| GetInstalledOnResponse
-	| GetReviewedResponse
-	| PostFormDataResponse
-	| SubmitSuggestionActionResponse
-	| SubmitSuggestionFeedbackResponse
 	| GetWeirpacksResponse;
 
 export type LintRequest = {
@@ -331,29 +319,6 @@ export type GetUserDictionaryResponse = {
 	words: string[];
 };
 
-export type GetInstalledOnRequest = {
-	kind: 'getInstalledOn';
-};
-
-export type GetInstalledOnResponse = {
-	kind: 'getInstalledOn';
-	installedOn: string | null;
-};
-
-export type GetReviewedRequest = {
-	kind: 'getReviewed';
-};
-
-export type GetReviewedResponse = {
-	kind: 'getReviewed';
-	reviewed: boolean;
-};
-
-export type SetReviewedRequest = {
-	kind: 'setReviewed';
-	reviewed: boolean;
-};
-
 /** Clear ignored suggestions across all websites without changing other settings. */
 export type ClearIgnoredLintsRequest = {
 	kind: 'clearIgnoredLints';
@@ -401,11 +366,6 @@ export type GetActivationKeyResponse = {
 	key: ActivationKey;
 };
 
-export type PostFormDataResponse = {
-	kind: 'postFormData';
-	success: boolean;
-};
-
 export type SetActivationKeyRequest = {
 	kind: 'setActivationKey';
 	key: ActivationKey;
@@ -430,43 +390,6 @@ export type Modifier = 'Ctrl' | 'Shift' | 'Alt';
 export type Hotkey = {
 	modifiers: Modifier[];
 	key: string;
-};
-export type OpenReportErrorRequest = {
-	kind: 'openReportError';
-	example: string;
-	rule_id: string;
-	feedback: string;
-};
-
-export type PostFormDataRequest = {
-	kind: 'postFormData';
-	url: string;
-	formData: Record<string, string>;
-};
-
-export type SubmitSuggestionActionRequest = {
-	kind: 'submitSuggestionAction';
-	ruleId: string;
-	action: SuggestionAction;
-	context?: string;
-};
-
-export type SubmitSuggestionActionResponse = {
-	kind: 'submitSuggestionAction';
-	success: boolean;
-};
-
-export type SubmitSuggestionFeedbackRequest = {
-	kind: 'submitSuggestionFeedback';
-	ruleId: string;
-	rating: number;
-	comment: string;
-	context?: string;
-};
-
-export type SubmitSuggestionFeedbackResponse = {
-	kind: 'submitSuggestionFeedback';
-	success: boolean;
 };
 
 export type WeirpackMeta = {

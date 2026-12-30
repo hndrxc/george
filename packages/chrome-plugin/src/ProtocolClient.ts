@@ -1,5 +1,5 @@
 import type { Dialect, LintConfig, LintOptions, StructuredLintConfig } from 'harper.js';
-import type { SuggestionAction, UnpackedLintGroups } from 'lint-framework';
+import type { UnpackedLintGroups } from 'lint-framework';
 import { LRUCache } from 'lru-cache';
 import {
 	type ActivationKey,
@@ -17,9 +17,6 @@ import {
 	type ModelSentence,
 	type SetDomainStatusResponse,
 	type SetLocalModelEnabledRequest,
-	type SubmitSuggestionActionRequest,
-	type SubmitSuggestionFeedbackRequest,
-	type SubmitSuggestionFeedbackResponse,
 	type WeirpackMeta,
 } from './protocol';
 
@@ -251,18 +248,6 @@ export default class ProtocolClient {
 		return (await chrome.runtime.sendMessage({ kind: 'getUserDictionary' })).words;
 	}
 
-	public static async getInstalledOn(): Promise<string | null> {
-		return (await chrome.runtime.sendMessage({ kind: 'getInstalledOn' })).installedOn;
-	}
-
-	public static async getReviewed(): Promise<boolean> {
-		return (await chrome.runtime.sendMessage({ kind: 'getReviewed' })).reviewed;
-	}
-
-	public static async setReviewed(reviewed: boolean): Promise<void> {
-		await chrome.runtime.sendMessage({ kind: 'setReviewed', reviewed });
-	}
-
 	/** Clear and persist ignored suggestions for all websites. Open pages may need a reload. */
 	public static async clearIgnoredLints(): Promise<void> {
 		const response = await chrome.runtime.sendMessage({ kind: 'clearIgnoredLints' });
@@ -278,60 +263,9 @@ export default class ProtocolClient {
 		}
 	}
 
-	public static async openReportError(
-		example: string,
-		ruleId: string,
-		feedback: string,
-	): Promise<void> {
-		await chrome.runtime.sendMessage({
-			kind: 'openReportError',
-			example,
-			rule_id: ruleId,
-			feedback,
-		});
-	}
-
 	public static async openOptions(): Promise<void> {
 		// Use background to open options to support content scripts reliably
 		await chrome.runtime.sendMessage({ kind: 'openOptions' });
-	}
-
-	public static async postFormData(
-		url: string,
-		formData: Record<string, string>,
-	): Promise<boolean> {
-		return (await chrome.runtime.sendMessage({ kind: 'postFormData', url, formData })).success;
-	}
-
-	public static async submitSuggestionAction(
-		ruleId: string,
-		action: SuggestionAction,
-		context?: string,
-	): Promise<void> {
-		const request: SubmitSuggestionActionRequest = {
-			kind: 'submitSuggestionAction',
-			ruleId,
-			action,
-			context,
-		};
-		await chrome.runtime.sendMessage(request);
-	}
-
-	public static async submitSuggestionFeedback(
-		ruleId: string,
-		rating: number,
-		comment: string,
-		context?: string,
-	): Promise<boolean> {
-		const request: SubmitSuggestionFeedbackRequest = {
-			kind: 'submitSuggestionFeedback',
-			ruleId,
-			rating,
-			comment,
-			context,
-		};
-		const response: SubmitSuggestionFeedbackResponse = await chrome.runtime.sendMessage(request);
-		return response?.success === true;
 	}
 
 	public static async getWeirpacks(): Promise<WeirpackMeta[]> {

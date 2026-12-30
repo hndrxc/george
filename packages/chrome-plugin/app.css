@@ -4,20 +4,11 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-	--font-sans: "Atkinson Hyperlegible", sans-serif;
-	--font-serif: Domine, serif;
+	--font-sans: system-ui, sans-serif;
+	--font-serif: Georgia, serif;
 
-	--color-primary-50: #fef4e7; /* honey bronze */
-	--color-primary-100: #fce9cf;
-	--color-primary-200: #f9d49f;
-	--color-primary-300: #f7be6e;
-	--color-primary-400: #f4a83e;
-	--color-primary: #f1920e;
-	--color-primary-600: #c1750b;
-	--color-primary-700: #915808;
-	--color-primary-800: #603b06;
-	--color-primary-900: #301d03;
-	--color-primary-950: #221402;
+	--color-primary: #39c4a6;
+	--color-primary-100: #ccfbf1;
 
 	--color-accent-50: #fee7e9; /* hot fuchsia */
 	--color-accent-100: #fccfd3;
@@ -77,16 +68,19 @@ a {
 }
 
 #app {
+	--color-primary: #39c4a6;
+	--color-primary-100: #ccfbf1;
+	--color-cream-100: #dce8e5;
+	--color-champagne-mist-100: #dce8e5;
+	--color-white-100: #dce8e5;
 	@apply bg-white text-black dark:bg-black dark:text-white transition-colors duration-150;
 
-	font-family:
-		Atkinson Hyperlegible,
-		sans-serif;
+	font-family: var(--font-sans);
 }
 
 h1,
 h2,
 h3,
 h4 {
-	font-family: Domine, serif;
+	font-family: var(--font-sans);
 }

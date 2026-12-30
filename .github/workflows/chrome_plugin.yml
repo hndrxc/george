@@ -50,13 +50,13 @@ jobs:
       - name: Upload Chrome extension
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harper-chrome-plugin.zip
-          path: "packages/chrome-plugin/package/harper-chrome-plugin.zip"
+          name: george-chrome.zip
+          path: "packages/chrome-plugin/package/george-chrome.zip"
       - name: Upload Firefox extension
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: harper-firefox-plugin.zip
-          path: "packages/chrome-plugin/package/harper-firefox-plugin.zip"
+          name: george-firefox.zip
+          path: "packages/chrome-plugin/package/george-firefox.zip"
       - name: Release artifacts
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
         if: startsWith(github.ref, 'refs/tags/v')

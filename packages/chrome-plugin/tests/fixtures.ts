@@ -4,8 +4,6 @@ import { test as base, expect } from '@playwright/test';
 import { withExtension } from 'playwright-webextext';
 import { withXvfb } from './xvfb';
 
-const welcomeUrl = 'https://writewithharper.com/install-browser-extension';
-
 const test = base.extend<Record<never, never>, { pathToExtension: string }>({
 	launchOptions: [
 		async ({ launchOptions }, use, { project }) => {
@@ -45,21 +43,6 @@ const test = base.extend<Record<never, never>, { pathToExtension: string }>({
 
 			try {
 				await context.route('http://127.0.0.1:4747/v1/*', (route) => route.abort());
-
-				// The install tab can steal focus and pause Firefox's animation frames.
-				// Stub its network load, then close it before creating the test page.
-				await context.route(`${welcomeUrl}**`, (route) =>
-					route.fulfill({ contentType: 'text/html', body: '<title>Installed</title>' }),
-				);
-				await expect
-					.poll(() => context.pages().some((page) => page.url().startsWith(welcomeUrl)), {
-						timeout: 90000,
-						message: 'The extension install hook should open its welcome tab',
-					})
-					.toBe(true);
-				for (const page of context.pages()) {
-					if (page.url().startsWith(welcomeUrl)) await page.close();
-				}
 
 				// A completed lint proves that the background linter and content script
 				// are ready. Keep cold startup out of each test's UI assertion budget.
