@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { wordDiff } from '../src/diff.ts';
+import type { Edit } from '../src/types.ts';
+
+function check(original: string, corrected: string, expected?: Edit[]) {
+	const edits = wordDiff(original, corrected);
+	assert.ok(edits);
+	if (expected) assert.deepEqual(edits, expected);
+	let cursor = 0;
+	let result = '';
+	for (const { start, end, replacement } of edits) {
+		assert.ok(cursor <= start && start <= end && end <= original.length);
+		assert.notEqual(original.slice(start, end), replacement);
+		result += original.slice(cursor, start) + replacement;
+		cursor = end;
+	}
+	assert.equal(result + original.slice(cursor), corrected);
+}
+
+test('identical sentences yield no edits', () => {
+	check('All good here.', 'All good here.', []);
+	check('', '', []);
+});
+
+test('substitutions include whole words but not the gap between them', () => {
+	check('Use there notes.', 'Use their notes.', [{ start: 4, end: 9, replacement: 'their' }]);
+	check('She go to school and he run home.', 'She goes to school and he runs home.', [
+		{ start: 4, end: 6, replacement: 'goes' },
+		{ start: 24, end: 27, replacement: 'runs' },
+	]);
+	check('We is late.', 'They are late.', [
+		{ start: 0, end: 2, replacement: 'They' },
+		{ start: 3, end: 5, replacement: 'are' },
+	]);
+});
+
+test('UTF-16 offsets include both halves of emoji and keep contractions whole', () => {
+	check('\u{1F600} They was late.', '\u{1F600} They were late.', [
+		{ start: 8, end: 11, replacement: 'were' },
+	]);
+	check('I cant do this.', 'I can’t do this.', [{ start: 2, end: 6, replacement: 'can’t' }]);
+});
+
+test('insertions and deletions take only the necessary whitespace', () => {
+	check('We saw cat.', 'We saw a cat.', [{ start: 7, end: 7, replacement: 'a ' }]);
+	check('We saw a cat.', 'We saw cat.', [{ start: 7, end: 9, replacement: '' }]);
+	check('we go', 'then we go!', [
+		{ start: 0, end: 0, replacement: 'then ' },
+		{ start: 5, end: 5, replacement: '!' },
+	]);
+	check('I have alot of time.', 'I have a lot of time.', [
+		{ start: 7, end: 11, replacement: 'a lot' },
+	]);
+});
+
+test('repeated words keep the first matching occurrence', () => {
+	check('We had had coffee.', 'We had coffee.', [{ start: 7, end: 11, replacement: '' }]);
+	check('She lost lost lost it.', 'She lost it.', [{ start: 9, end: 19, replacement: '' }]);
+});
+
+test('punctuation and spacing changes do not spend the word budget', () => {
+	check('Wait  here, please!', 'Wait here please.', [
+		{ start: 5, end: 6, replacement: '' },
+		{ start: 10, end: 11, replacement: '' },
+		{ start: 18, end: 19, replacement: '.' },
+	]);
+	check('One, two; three: four!', 'One: two, three; four?');
+});
+
+test('the budget counts substitutions once and floors 30% of the original word count', () => {
+	const nine = 'one two three four five six seven eight nine';
+	const changed = 'a b c four five six seven eight nine';
+	assert.equal(wordDiff(nine, changed), null);
+	check(`${nine} ten`, `${changed} ten`);
+	assert.equal(wordDiff(`${nine} ten`, 'a b c d five six seven eight nine ten'), null);
+	assert.equal(wordDiff(nine, `a b c ${nine}`), null);
+	assert.equal(wordDiff(nine, 'four five six seven eight nine'), null);
+});
+
+test('the two-word minimum allows a shift, not a three-word rewrite', () => {
+	check('one two three four', 'zero one two three');
+	check('one two three', 'one bright day');
+	assert.equal(wordDiff('one two three', 'a bright day'), null);
+});
