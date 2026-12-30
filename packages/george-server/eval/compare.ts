@@ -16,7 +16,11 @@ import stress from './stress.ts';
 import technical from './technical.ts';
 
 const { values } = parseArgs({
-	options: { writing: { type: 'boolean' }, models: { type: 'string' } },
+	options: {
+		writing: { type: 'boolean' },
+		'rewrites-only': { type: 'boolean' },
+		models: { type: 'string' },
+	},
 });
 const extensionId = 'abcdefghijklmnopabcdefghijklmnop';
 const headers = {
@@ -140,16 +144,13 @@ async function compare(model: string) {
 		if (warmup.corrected === null)
 			throw new Error(`Cannot run ${model} locally; check Ollama and installed tags`);
 		const runtime = await residency(model);
-		const report = {
-			model,
-			runtime,
-			warmupMs: Math.round(warmup.ms),
-			mixed: await corrections(mixed),
-		};
-		if (!values.writing) return report;
+		const report = { model, runtime, warmupMs: Math.round(warmup.ms) };
+		const scores = values['rewrites-only'] ? {} : { mixed: await corrections(mixed) };
+		if (!values.writing && !values['rewrites-only']) return { ...report, ...scores };
 		const fullReport = {
 			...report,
-			heldOut: await corrections(heldOut),
+			...scores,
+			heldOut: values['rewrites-only'] ? undefined : await corrections(heldOut),
 			rewrites: await rewriteMetrics(rewrites),
 			stress: await rewriteMetrics(stress),
 		};

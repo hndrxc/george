@@ -95,13 +95,59 @@ test('reports each completed rewrite outcome once', async (t) => {
 	assert.equal(chat.mock.callCount(), cases.length);
 });
 
-test('classifies a capitalization false positive as names', async (t) => {
+test('recognizes a sentence-opening verb rather than a dropped name', async (t) => {
 	const outcomes: RewriteOutcome[] = [];
 	t.mock.method(globalThis, 'fetch', async () => reply("Sorry, I'm running late today."));
 	const rewrite = createRewriter('local', (outcome) => outcomes.push(outcome));
-	assert.equal(await rewrite({ text: 'Running late today.', tone: 'formal', attempt: 0 }), null);
-	assert.deepEqual(outcomes, ['names']);
-	assert.equal(isSafeRewrite('Running late today.', "Sorry, I'm running late today."), false);
+	assert.equal(
+		await rewrite({ text: 'Running late today.', tone: 'formal', attempt: 0 }),
+		"Sorry, I'm running late today.",
+	);
+	assert.deepEqual(outcomes, ['offered']);
+	assert.equal(isSafeRewrite('Running late today.', "Sorry, I'm running late today."), true);
+});
+
+test('offers just the decoded suggestion and reports its outcome once', async (t) => {
+	const text = 'Send Ana the file by Friday.';
+	const outcomes: RewriteOutcome[] = [];
+	const chat = t.mock.method(globalThis, 'fetch', async () => reply(''));
+	const rewrite = createRewriter('local', (outcome) => outcomes.push(outcome));
+	const proposed = 'Could you please send Ana the file by Friday?';
+	for (const content of [
+		JSON.stringify(proposed),
+		JSON.stringify({ TEXT: proposed }),
+		`“${proposed}”`,
+	]) {
+		chat.mock.mockImplementationOnce(async () => reply(content));
+		assert.equal(await rewrite({ text, tone: 'friendlier', attempt: 0 }), proposed);
+	}
+	assert.deepEqual(outcomes, ['offered', 'offered', 'offered']);
+});
+
+test('wrapping a reply cannot bypass a rejection', async (t) => {
+	const outcomes: RewriteOutcome[] = [];
+	const chat = t.mock.method(globalThis, 'fetch', async () => reply(''));
+	const rewrite = createRewriter('local', (outcome) => outcomes.push(outcome));
+	const text = 'We cannot send Ana $500 before Friday.';
+	const cases: [string, RewriteOutcome, RewriteTone?][] = [
+		[text, 'unchanged'],
+		['We cannot send Ana $500 before Friday. ', 'whitespace'],
+		['We cannot send Ana the full $500 before Friday.', 'notShorter', 'shorter'],
+		['We cannot send Ben $500 before Friday.', 'names'],
+		['We cannot send Ana $500 before Tuesday.', 'dates'],
+		['We cannot send Ana $600 before Friday.', 'protected'],
+		['We can send Ana $500 before Friday.', 'meaning'],
+		['We cannot send Ana $500 by Friday.', 'meaning'],
+		['Here is a rewrite: We cannot send Ana $500 before Friday.', 'wrapper'],
+	];
+	for (const [value, expected, tone = 'formal'] of cases) {
+		for (const content of [JSON.stringify(value), JSON.stringify({ TEXT: value })]) {
+			chat.mock.mockImplementationOnce(async () => reply(content));
+			outcomes.length = 0;
+			assert.equal(await rewrite({ text, tone, attempt: 1 }), null);
+			assert.deepEqual(outcomes, [expected]);
+		}
+	}
 });
 
 test('reports protected before wrapper when both safety gates fail', async (t) => {

@@ -1,4 +1,5 @@
 import { chatCompletion } from './chat.ts';
+import { rewritePayload } from './rewritePayload.ts';
 import { type RewriteSafetyOutcome, rewriteSafetyFailure } from './rewriteSafety.ts';
 
 export const rewriteTones = ['formal', 'friendlier', 'shorter', 'clearer'] as const;
@@ -38,7 +39,7 @@ export function createRewriter(
 	onOutcome?: (outcome: RewriteOutcome) => void,
 ): Rewrite {
 	return async ({ text, tone, attempt }) => {
-		const rewritten = await chatCompletion(
+		const raw = await chatCompletion(
 			model,
 			[
 				{ role: 'system', content: prompts[tone] },
@@ -48,31 +49,16 @@ export function createRewriter(
 				? {}
 				: { temperature: Math.min(0.7, 0.3 + (attempt - 1) * 0.05), seed: attempt },
 		);
+		const rewritten = raw === null ? null : rewritePayload(text, raw);
 		let outcome: RewriteOutcome;
-		let result: string | null;
-		if (rewritten === null) {
-			outcome = 'incomplete';
-			result = null;
-		} else if (rewritten === text) {
-			outcome = 'unchanged';
-			result = null;
-		} else if (rewritten.trim() !== rewritten) {
-			outcome = 'whitespace';
-			result = null;
-		} else if (tone === 'shorter' && rewritten.split(/\s+/).length >= text.split(/\s+/).length) {
+		if (raw === null) outcome = 'incomplete';
+		else if (rewritten === null) outcome = 'wrapper';
+		else if (rewritten === text) outcome = 'unchanged';
+		else if (rewritten.trim() !== rewritten) outcome = 'whitespace';
+		else if (tone === 'shorter' && rewritten.split(/\s+/).length >= text.split(/\s+/).length)
 			outcome = 'notShorter';
-			result = null;
-		} else {
-			const failure = rewriteSafetyFailure(text, rewritten);
-			if (failure === null) {
-				outcome = 'offered';
-				result = rewritten;
-			} else {
-				outcome = failure;
-				result = null;
-			}
-		}
+		else outcome = rewriteSafetyFailure(text, rewritten) ?? 'offered';
 		onOutcome?.(outcome);
-		return result;
+		return outcome === 'offered' ? rewritten : null;
 	};
 }

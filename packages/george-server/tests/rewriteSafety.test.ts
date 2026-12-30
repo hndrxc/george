@@ -92,6 +92,16 @@ test('rejects changed numbers, links, email addresses and mentions', () => {
 	rejects('Pay $5 and $5 today.', 'Pay $5 today.');
 });
 
+test('distinguishes a predicate pronoun from a count', () => {
+	accepts('The file is the one that needs approval.', 'The file needs approval.');
+	accepts('Ana was the one who signed it.', 'Ana signed it.');
+	rejects('I ordered one.', 'I ordered two.', 'I ordered it.');
+	rejects('Keep the one copy that is signed.', 'Keep the copy that is signed.');
+	rejects('One person is the one who signed.', 'People signed.');
+	rejects('The price is one hundred dollars.', 'The price is a hundred dollars.');
+	rejects('I counted one that was broken.', 'I counted two that were broken.');
+});
+
 test('rejects model wrappers, commentary and unsafe suggestions', () => {
 	rejects(
 		'Send it today.',
