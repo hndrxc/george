@@ -28,6 +28,12 @@ Leave that window open. The launcher starts George on `127.0.0.1:4747` and start
 
 ## Compare local models
 
-With Ollama running and both models installed, run `node --experimental-strip-types packages/george-server/eval/compare.ts --writing` from the repository root. It measures false flags on [84 held-out sentences from public GSA email bulletins](packages/george-server/eval/publicMail.ts), then tests [24 rewrite prompts](packages/george-server/eval/rewrites.ts). An offered rewrite passed the filters, not a human quality review. The public emails are not a sample of your own writing.
+With Ollama running and both Qwen models installed, run `node --experimental-strip-types packages/george-server/eval/compare.ts --writing` from the repository root. Pause local suggestions and close other GPU workloads first. Each model runs sequentially and is unloaded after its turn. The benchmark sends only bundled examples to local Ollama; it prints JSON summaries and case IDs, never drafts or model responses.
+
+Without `--writing`, the benchmark checks 36 clean examples and 24 errors. `--writing` also measures false flags on [84 held-out sentences from public GSA email bulletins](packages/george-server/eval/publicMail.ts), [24 tone requests](packages/george-server/eval/rewrites.ts) and [12 fact-preservation challenges](packages/george-server/eval/stress.ts). Public newsletters aren't a sample of your own writing.
+
+`exact` counts reference corrections, not every valid alternative. `meetsTargets` checks fewer than 2% false flags and median warm checks under 500 ms, with no failed requests. Failed requests are excluded from latency and false-flag rates and set a nonzero exit status. `vramMiB` is Ollama's resident GPU allocation after warmup, not peak system use.
+
+`offered` means a rewrite passed the filters, not that it improved the text. `outcomes` lists case IDs by first decision: unchanged, incomplete, whitespace, not shorter, wrapper, protected content or formatting, names, dates, quantities, or inference failure. A name mismatch can also mean a capitalized word was mistaken for a name. Compare rewrites for tone and meaning separately.
 
 George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).

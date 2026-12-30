@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isSafeRewrite } from '../src/rewriteSafety.ts';
+import {
+	isSafeRewrite,
+	type RewriteSafetyOutcome,
+	rewriteSafetyFailure,
+} from '../src/rewriteSafety.ts';
 
 function accepts(original: string, ...responses: string[]) {
 	for (const response of responses) {
@@ -102,4 +106,19 @@ test('rejects model wrappers, commentary and unsafe suggestions', () => {
 
 test('accepts a harmless opening without an invented name', () => {
 	accepts('Send it to John.', 'Hello, please send it to John.');
+});
+
+test('classifies the safety failure that rejects a rewrite', () => {
+	const cases: [string, string, RewriteSafetyOutcome | null][] = [
+		['Send it to John.', 'Hello, please send it to John.', null],
+		['We met on 3 May 2026.', 'We met on 4 May 2026.', 'protected'],
+		['Send it today.', "Here's a clearer version: Send it today.", 'wrapper'],
+		['The meeting is in January.', 'The meeting is in February.', 'dates'],
+		['Send it to Ana.', 'Send it to Anna.', 'names'],
+		['Send three copies.', 'Send four copies.', 'quantities'],
+	];
+	for (const [original, response, expected] of cases) {
+		assert.equal(rewriteSafetyFailure(original, response), expected, response);
+		assert.equal(isSafeRewrite(original, response), expected === null, response);
+	}
 });

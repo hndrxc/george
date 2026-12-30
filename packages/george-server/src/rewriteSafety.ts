@@ -61,12 +61,28 @@ function facts(text: string) {
 	return [dates, names(remainder), text.toLowerCase().match(quantity) ?? []];
 }
 
-export function isSafeRewrite(original: string, rewrite: string): boolean {
-	if (!isSafeOutput(original, rewrite) || (wrapper.test(rewrite) && !wrapper.test(original)))
-		return false;
+export type RewriteSafetyOutcome = 'protected' | 'wrapper' | 'dates' | 'names' | 'quantities';
+
+const factOutcomes: RewriteSafetyOutcome[] = ['dates', 'names', 'quantities'];
+
+export function rewriteSafetyFailure(
+	original: string,
+	rewrite: string,
+): RewriteSafetyOutcome | null {
+	if (!isSafeOutput(original, rewrite)) return 'protected';
+	if (wrapper.test(rewrite) && !wrapper.test(original)) return 'wrapper';
 	const expected = facts(original);
-	return facts(rewrite).every(
-		(values, i) =>
-			values.length === expected[i].length && values.every((value, j) => value === expected[i][j]),
-	);
+	const actual = facts(rewrite);
+	for (let i = 0; i < factOutcomes.length; i++) {
+		if (
+			actual[i].length !== expected[i].length ||
+			actual[i].some((value, j) => value !== expected[i][j])
+		)
+			return factOutcomes[i];
+	}
+	return null;
+}
+
+export function isSafeRewrite(original: string, rewrite: string): boolean {
+	return rewriteSafetyFailure(original, rewrite) === null;
 }
