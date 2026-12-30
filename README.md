@@ -1,66 +1,27 @@
-<div id="header" align="center">
-    <img src="logo.svg" width="400px" />
-    <h1>Harper</h1>
-</div>
+# George
 
-[![Harper Binaries](https://github.com/automattic/harper/actions/workflows/binaries.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/binaries.yml)
-[![Checks](https://github.com/automattic/harper/actions/workflows/just_checks.yml/badge.svg)](https://github.com/automattic/harper/actions/workflows/just_checks.yml)
-[![Crates.io](https://img.shields.io/crates/v/harper-ls)](https://crates.io/crates/harper-ls)
-![NPM Version](https://img.shields.io/npm/v/harper.js)
-![Downloads](https://img.shields.io/github/downloads/automattic/harper/total?label=Binary+Downloads)
-![Obsidian Plugin Downloads](https://img.shields.io/github/downloads/automattic/harper-obsidian-plugin/total?label=Obsidian+Plugin+Downloads)
+George checks English as you type in Chrome. [Harper](https://github.com/Automattic/harper) catches errors immediately. An optional local Qwen model checks sentences after you pause. George sends text only to your own machine.
 
-Harper is an English grammar checker designed to be _just right._
-I created it after years of dealing with the shortcomings of the competition.
+## Set up on Windows
 
-Grammarly was too expensive and too overbearing.
-Its suggestions lacked context, and were often just plain _wrong_.
-Not to mention: it's a privacy nightmare.
-Everything you write with Grammarly is sent to their servers.
-Their privacy policy claims they don't sell the data, but that doesn't mean they don't use it to train large language models and god knows what else.
-Not only that, but the round-trip-time of the network request makes revising your work all the more tedious.
+1. Extract `george-chrome.zip` to a permanent folder. Building from source instead? Install the [build tools](docs/contributors/environment.md), run `just build-chrome` from the repository root in WSL, and use `packages/chrome-plugin/build`.
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the folder containing `manifest.json`. Pin George and refresh your writing tabs. Harper works without any server.
+3. For local suggestions, install [Node.js](https://nodejs.org/) 22.12+ and [Ollama](https://ollama.com/download/windows). Copy the **Extension ID** from George → **Settings**. Run this in Windows PowerShell from the repository root, not inside the ZIP:
 
-LanguageTool is great, if you have gigabytes of RAM to spare and are willing to download the ~16GB n-gram dataset.
-Besides the memory requirements, I found LanguageTool too slow: it would take several seconds to lint even a moderate-size document.
+```powershell
+$id = Read-Host 'George extension ID'
+$ollama = "$env:LOCALAPPDATA\George\ollama-0.40.26\ollama.exe"
+if (!(Test-Path $ollama)) { $ollama = (Get-Command ollama.exe).Source }
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\packages\george-server\startup.ps1 -ExtensionId $id -OllamaPath $ollama
+```
 
-That's why I created Harper: it is the grammar checker that fits my needs.
-Not only does it take milliseconds to lint a document, take less than 1/50th of LanguageTool's memory footprint,
-but it is also completely private.
+Leave that window open. The launcher starts George on `127.0.0.1:4747` and starts or reuses Ollama on `127.0.0.1:11434`. If George says **Model not installed**, run `ollama pull qwen3.5:2b` in a second PowerShell window, then click **Refresh local model status**. For portable Ollama, use `& "$env:LOCALAPPDATA\George\ollama-0.40.26\ollama.exe" pull qwen3.5:2b` instead.
 
-Harper is even small enough to load via [WebAssembly.](https://writewithharper.com)
+## Use George
 
-## Language Support
+- In a blank Gmail draft, type `We saw cat in the garden.` and pause. Click the underline under **cat** to apply **a cat** or choose **Dismiss**. The first check may take longer while the model loads.
+- The power button controls the current site. **Local suggestions** toggles only the model across enabled sites. **Model** defaults to `qwen3.5:2b`; pull `qwen3.5:4b` before switching to it.
+- **George offline**: start the launcher above and check the extension ID. **Ollama offline**: check that Ollama is running. Harper keeps working either way.
+- Press `Ctrl+C` to stop the launcher. To start at Windows sign-in, rerun the launcher command with `-Action Install` appended. Use `-Action Uninstall` to remove the shortcut.
 
-Harper currently only supports English, but the core is extensible to support other languages, so we welcome contributions that allow for other language support.
-
-## Performance Issues
-
-We consider long lint times bugs.
-If you encounter any significant performance issues, please create an issue on the topic.
-
-If you find a fix to any performance issue, we would appreciate the contribution.
-Just please make sure to read [our contribution guidelines first.](https://writewithharper.com/docs/contributors/introduction)
-
-## Links
-
-- [Frequently Asked Questions](https://writewithharper.com/#faqs)
-- [Obsidian Documentation](https://writewithharper.com/docs/integrations/obsidian)
-- [`harper-ls` Documentation](https://writewithharper.com/docs/integrations/language-server)
-- Supported Editors' Documentation
-  - [Visual Studio Code](https://writewithharper.com/docs/integrations/visual-studio-code)
-  - [Neovim](https://writewithharper.com/docs/integrations/neovim)
-  - [Helix](https://writewithharper.com/docs/integrations/helix)
-  - [Emacs](https://writewithharper.com/docs/integrations/emacs)
-  - [Zed](https://writewithharper.com/docs/integrations/zed)
-- [`harper.js` Documentation](https://writewithharper.com/docs/harperjs/introduction)
-- [Official Discord Server](https://discord.com/invite/JBqcAaKrzQ)
-
-## Huge Thanks
-
-This project would not be possible without the hard work from those who [contribute](https://writewithharper.com/docs/contributors/introduction).
-
-<a href="https://github.com/automattic/harper/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=automattic/harper" />
-</a>
-
-Harper's logo was designed by [Lukas Werner](https://lukaswerner.com/).
+George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).
