@@ -60,4 +60,19 @@ We selected Gemma's strict prompt on the older development examples. On the inde
 
 The separate latency comparison used the same 60 development checks and 24 rewrite requests with and without automated typing across five local Chromium tabs. These warm timings on the RTX 4060 Laptop GPU exclude startup and the typing delay. They are not measurements from signed-in apps.
 
+## Synthetic data pilot
+
+This optional developer tool is separate from George. **Only `generate` makes paid requests.** It sends writing instructions and synthetic scenario choices to [DeepInfra's Qwen teacher](https://deepinfra.com/Qwen/Qwen3-235B-A22B-Instruct-2507/api), never browser text, files, or evaluation examples. Run from `packages/george-server` in PowerShell with Node 22.12+:
+
+```powershell
+node --experimental-strip-types pilot/index.ts status
+node --experimental-strip-types pilot/index.ts generate
+```
+
+Set `DEEPINFRA_API_KEY` in the generation shell only. Keep it out of the repo. The pilot stops at 500 accepted or pending pairs, not a full training run. Every attempt, including a retry, reserves the maximum charge against the same $1 budget before dispatch. Check the current rates before use: the tool assumes $0.09 per million input tokens and $0.55 per million output tokens. Confirmed usage replaces each reservation; an uncertain request keeps its full reservation. This is a local spending limit for this pilot, not a provider account limit.
+
+Keep the ignored `pilot/run/` directory intact, especially `state.json`. Rerun `generate` to resume. If interrupted, check the PID in `run/lock` and remove only that lock once the process has exited. `status` rebuilds the exports from the ledger without calling the teacher.
+
+Review every pair in `pilot/run/pending.jsonl` independently. Check grammar labels, realistic wording, factual fidelity and requested tone. Put one decision per pending ID in `pilot/run/verdicts.json`, for example `{"<id>":"approve","<other-id>":"meaning"}`. Use `incorrect`, `ambiguous`, `meaning`, `style`, `duplicate` or `unsafe` to reject a pair. Run `node --experimental-strip-types pilot/index.ts review` to apply the complete set offline. Only approved rows enter `approved.jsonl`. `summary.json` reports usage, unresolved charges, rejections and category shortfalls. To replace rejected rows, run `generate` again and review just the new batch.
+
 George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).

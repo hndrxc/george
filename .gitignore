@@ -5,6 +5,7 @@ build
 .DS_Store
 *.pdf
 node_modules
+/packages/george-server/pilot/run/
 
 # Ignore direnv files
 .direnv/*

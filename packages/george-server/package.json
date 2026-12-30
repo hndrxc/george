@@ -5,6 +5,7 @@
 	"scripts": {
 		"start": "node --experimental-strip-types src/index.ts",
 		"compare": "node --experimental-strip-types eval/compare.ts",
+		"pilot": "node --experimental-strip-types pilot/index.ts",
 		"check": "tsc --noEmit",
 		"test": "node --experimental-strip-types --test \"tests/*.test.ts\""
 	},
