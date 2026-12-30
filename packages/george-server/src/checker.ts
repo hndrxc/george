@@ -2,10 +2,20 @@ import { wordDiff } from './diff.ts';
 import { isSafeCorrection } from './filters.ts';
 import type { Check, Edit } from './types.ts';
 
-const promptVersion = 1;
+const promptVersion = 2;
 const prompt = `Fix grammar, wrong words and clearly awkward phrasing in SENTENCE.
 Keep the meaning, tone and wording. Prefer no change over a doubtful one.
-PREVIOUS is context only. Return only the corrected sentence.`;
+PREVIOUS is context only. Return only the corrected sentence.
+A valid sentence MUST be copied exactly. Most inputs have no error. If there is no clear error, return the input SENTENCE without changing any characters. Do not polish, paraphrase, substitute synonyms, move phrases, or alter optional punctuation, spacing, or capitalization. Only correct a word if it is actually wrong in context.`;
+
+const possessive = /\b(?:my|mine|your|yours|his|her|hers|its|our|ours|their|theirs)\b(?!['’])/i;
+
+function changesOwner(text: string, { start, end, replacement }: Edit): boolean {
+	const changed = possessive.exec(replacement);
+	if (!changed) return false;
+	const original = possessive.exec(text.slice(start, end));
+	return original !== null && original[0].toLowerCase() !== changed[0].toLowerCase();
+}
 
 async function correct(model: string, before: string, text: string): Promise<string | null> {
 	const response = await fetch('http://127.0.0.1:11434/api/chat', {
@@ -78,8 +88,16 @@ export function createChecker(model: string): Check {
 				) {
 					return [];
 				}
-				const edits = wordDiff(text, corrected) ?? [];
-				if (edits.length) remember(keyFor(before, corrected), Promise.resolve([]));
+				const edits = wordDiff(text, corrected);
+				if (
+					!edits?.some(
+						({ start, end, replacement }) => replacement.trim() || text.slice(start, end).trim(),
+					) ||
+					edits.some((edit) => changesOwner(text, edit))
+				) {
+					return [];
+				}
+				remember(keyFor(before, corrected), Promise.resolve([]));
 				return edits;
 			})
 			.catch((error: unknown) => {

@@ -54,6 +54,28 @@ test('rejects unsafe content, over-budget rewrites and truncated corrections', a
 	assert.deepEqual(await check({ ...sentence, before: '' }), []);
 });
 
+test('rejects a possessive swap even alongside a valid edit but permits apostrophe fixes', async (t) => {
+	const chat = t.mock.method(globalThis, 'fetch', async () => reply('The club sent their report.'));
+	const check = createChecker('local');
+	assert.deepEqual(await check({ id: 'collective', text: 'The club send its report.' }), []);
+	chat.mock.mockImplementationOnce(async () => reply('You should send my report.'));
+	assert.deepEqual(await check({ id: 'owner', text: 'You should send her report.' }), []);
+	chat.mock.mockImplementationOnce(async () => reply('The club sent its report.'));
+	assert.deepEqual(await check({ id: 'apostrophe', text: "The club sent it's report." }), [
+		{ start: 14, end: 18, replacement: 'its' },
+	]);
+});
+
+test('leaves spacing preferences to Harper without losing word-boundary corrections', async (t) => {
+	const chat = t.mock.method(globalThis, 'fetch', async () => reply('Yes—we can do that.'));
+	const check = createChecker('local');
+	assert.deepEqual(await check({ id: 'space', text: 'Yes — we can do that.' }), []);
+	chat.mock.mockImplementationOnce(async () => reply('We need a lot of time.'));
+	assert.deepEqual(await check({ id: 'split', text: 'We need alot of time.' }), [
+		{ start: 8, end: 12, replacement: 'a lot' },
+	]);
+});
+
 test('rejects output longer than 2000 UTF-16 units even for a single changed word', async (t) => {
 	const text = `We had cake for ${'𐐀'.repeat(791)}.`;
 	t.mock.method(globalThis, 'fetch', async () => reply(`We had cake for ${'𐐀'.repeat(992)}.`));

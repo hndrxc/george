@@ -11,5 +11,5 @@
 		"erasableSyntaxOnly": true,
 		"noEmit": true
 	},
-	"include": ["src", "tests"]
+	"include": ["src", "tests", "eval"]
 }
