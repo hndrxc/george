@@ -4,6 +4,7 @@ import type { UnpackedLintGroups } from 'lint-framework';
 export type Request =
 	| LintRequest
 	| LlmLintRequest
+	| RewriteRequest
 	| GetLocalModelStateRequest
 	| SetLocalModelEnabledRequest
 	| { kind: 'getLocalModelSettings' }
@@ -46,6 +47,7 @@ export type Request =
 export type Response =
 	| LintResponse
 	| LlmLintResponse
+	| RewriteResponse
 	| GetLocalModelStateResponse
 	| { kind: 'getLocalModelSettings'; settings: LocalModelSettings }
 	| { kind: 'getLocalModelStatus'; status: LocalModelStatus | null }
@@ -106,6 +108,22 @@ export type LlmLintRequest = {
 export type LlmLintResponse = {
 	kind: 'llmLint';
 	results: ModelResult[];
+};
+
+export type RewriteTone = 'formal' | 'friendlier' | 'shorter' | 'clearer';
+
+export type RewriteRequest = {
+	kind: 'rewrite';
+	domain: string;
+	text: string;
+	tone: RewriteTone;
+	attempt: number;
+};
+
+export type RewriteResponse = {
+	kind: 'rewrite';
+	rewrite: string | null;
+	error?: 'offline' | 'disabled';
 };
 
 export type GetLocalModelStateRequest = {

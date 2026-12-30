@@ -2,17 +2,21 @@ import type { Edit } from './types.ts';
 
 const segmenter = new Intl.Segmenter('en', { granularity: 'word' });
 
-type Token = { text: string; index: number; cost: number };
+type Token = { key: string; index: number; cost: number };
 
 function tokenize(text: string, wordCost: number): Token[] {
 	const tokens: Token[] = [];
 	for (const { segment, index, isWordLike } of segmenter.segment(text)) {
 		if (segment.length > 1 && /^\s+$/u.test(segment)) {
 			for (let i = 0; i < segment.length; i++) {
-				tokens.push({ text: segment[i], index: index + i, cost: 1 });
+				tokens.push({ key: segment[i], index: index + i, cost: 1 });
 			}
 		} else {
-			tokens.push({ text: segment, index, cost: isWordLike ? wordCost : 1 });
+			tokens.push({
+				index,
+				cost: isWordLike ? wordCost : 1,
+				key: segment.replaceAll('’', "'"),
+			});
 		}
 	}
 	return tokens;
@@ -43,6 +47,18 @@ export function wordDiff(original: string, corrected: string): Edit[] | null {
 		const end = a[a1]?.index ?? original.length;
 		const replacement = corrected.slice(b[b0]?.index ?? corrected.length, b[b1]?.index);
 		const previous = edits.at(-1);
+		if (
+			previous &&
+			/^[.!?]$/.test(previous.replacement) &&
+			previous.end + 1 === start &&
+			original[previous.end] === ' ' &&
+			/^\p{Lu}/u.test(replacement) &&
+			original.slice(start, end) === replacement.toLowerCase()
+		) {
+			previous.end = end;
+			previous.replacement += ` ${replacement}`;
+			return;
+		}
 		if (previous && previous.end === start) {
 			previous.end = end;
 			previous.replacement += replacement;
@@ -75,7 +91,7 @@ export function wordDiff(original: string, corrected: string): Edit[] | null {
 				const right = b[j + offset];
 				const above = row[j + step];
 				row[j + step] =
-					left.text === right.text
+					left.key === right.key
 						? diagonal
 						: Math.min(
 								above + left.cost,
@@ -88,11 +104,11 @@ export function wordDiff(original: string, corrected: string): Edit[] | null {
 	}
 
 	function align(a0: number, a1: number, b0: number, b1: number) {
-		while (a0 < a1 && b0 < b1 && a[a0].text === b[b0].text) {
+		while (a0 < a1 && b0 < b1 && a[a0].key === b[b0].key) {
 			a0++;
 			b0++;
 		}
-		while (a0 < a1 && b0 < b1 && a[a1 - 1].text === b[b1 - 1].text) {
+		while (a0 < a1 && b0 < b1 && a[a1 - 1].key === b[b1 - 1].key) {
 			a1--;
 			b1--;
 		}
@@ -102,7 +118,7 @@ export function wordDiff(original: string, corrected: string): Edit[] | null {
 		}
 		if (a1 - a0 === 1) {
 			for (let j = b0; j < b1; j++) {
-				if (a[a0].text === b[j].text) {
+				if (a[a0].key === b[j].key) {
 					replace(a0, a0, b0, j);
 					replace(a1, a1, j + 1, b1);
 					return;

@@ -54,6 +54,15 @@ test('insertions and deletions take only the necessary whitespace', () => {
 	]);
 });
 
+test('a sentence break and the new capital are one applicable suggestion', () => {
+	check('We left early she stayed.', 'We left early. She stayed.', [
+		{ start: 13, end: 17, replacement: '. She' },
+	]);
+	check('We left early, she stayed.', 'We left early. She stayed.', [
+		{ start: 13, end: 18, replacement: '. She' },
+	]);
+});
+
 test('repeated words keep the first matching occurrence', () => {
 	check('We had had coffee.', 'We had coffee.', [{ start: 7, end: 11, replacement: '' }]);
 	check('She lost lost lost it.', 'She lost it.', [{ start: 9, end: 19, replacement: '' }]);
@@ -66,6 +75,55 @@ test('punctuation and spacing changes do not spend the word budget', () => {
 		{ start: 18, end: 19, replacement: '.' },
 	]);
 	check('One, two; three: four!', 'One: two, three; four?');
+});
+
+test('curly and straight apostrophes are equivalent in contractions and possessives', () => {
+	assert.deepEqual(wordDiff('I don’t know.', "I don't know."), []);
+	assert.deepEqual(wordDiff("I don't know.", 'I don’t know.'), []);
+	assert.deepEqual(wordDiff('James’s book is here.', "James's book is here."), []);
+	assert.deepEqual(wordDiff("James's book is here.", 'James’s book is here.'), []);
+	assert.deepEqual(wordDiff('The dogs’ toys are here.', "The dogs' toys are here."), []);
+	assert.deepEqual(wordDiff("The dogs' toys are here.", 'The dogs’ toys are here.'), []);
+});
+
+test('apostrophe style is retained next to actual edits and does not spend the budget', () => {
+	assert.deepEqual(wordDiff('I can’t go home.', "I can't stay home."), [
+		{ start: 8, end: 10, replacement: 'stay' },
+	]);
+	assert.deepEqual(wordDiff("I can't go home.", 'I can’t stay home.'), [
+		{ start: 8, end: 10, replacement: 'stay' },
+	]);
+	assert.deepEqual(wordDiff('I don’t know.', "I don't really know."), [
+		{ start: 8, end: 8, replacement: 'really ' },
+	]);
+	assert.deepEqual(wordDiff('Don’t wait!', "Don't wait?"), [
+		{ start: 10, end: 11, replacement: '?' },
+	]);
+	assert.deepEqual(wordDiff('I can’t go.', "I won't go."), [
+		{ start: 2, end: 7, replacement: "won't" },
+	]);
+	assert.deepEqual(wordDiff("I can't go.", 'I won’t go.'), [
+		{ start: 2, end: 7, replacement: 'won’t' },
+	]);
+	assert.deepEqual(
+		wordDiff(
+			'I don’t can’t won’t go home today right now please.',
+			"I don't can't won't stay home today right now please.",
+		),
+		[{ start: 20, end: 22, replacement: 'stay' }],
+	);
+});
+
+test('emoji offsets are retained with apostrophe equivalence and missing apostrophes still edit', () => {
+	assert.deepEqual(wordDiff('\u{1F600} I don’t go.', "\u{1F600} I don't stay."), [
+		{ start: 11, end: 13, replacement: 'stay' },
+	]);
+	assert.deepEqual(wordDiff("\u{1F600} I don't go.", '\u{1F600} I don’t stay.'), [
+		{ start: 11, end: 13, replacement: 'stay' },
+	]);
+	assert.deepEqual(wordDiff('\u{1F600} I don’t know.', "\u{1F600} I don't know."), []);
+	check('I cant do this.', "I can't do this.", [{ start: 2, end: 6, replacement: "can't" }]);
+	check('I cant do this.', 'I can’t do this.', [{ start: 2, end: 6, replacement: 'can’t' }]);
 });
 
 test('the budget counts substitutions once and floors 30% of the original word count', () => {

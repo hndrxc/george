@@ -48,6 +48,58 @@ test('rejects wrappers, new lines and empty or non-sentence responses', () => {
 	rejects('She went\nhome.', 'She went\n\nhome.');
 });
 
+test('accepts a punctuation and capitalization split of a run-on', () => {
+	assert.ok(isSafeCorrection('She dont know he is late.', "She doesn't know. He is late."));
+	assert.ok(isSafeCorrection('She went home he was tired.', 'She went home. He was tired.'));
+	assert.ok(isSafeCorrection('She went home, he was tired.', 'She went home. He was tired.'));
+	assert.ok(isSafeCorrection('She went home; he was tired.', 'She went home. He was tired.'));
+	assert.ok(isSafeCorrection('She went home He was tired.', 'She went home. He was tired.'));
+	assert.ok(isSafeCorrection('She went home he was tired!', 'She went home! He was tired!'));
+	assert.ok(
+		isSafeCorrection('She counted 3 cats he ran away.', 'She counted 3 cats. He ran away.'),
+	);
+	assert.ok(isSafeCorrection('She counted 3 he ran away.', 'She counted 3. He ran away.'));
+	assert.ok(
+		isSafeCorrection(
+			'She emailed me@example.org he replied quickly.',
+			'She emailed me@example.org. He replied quickly.',
+		),
+	);
+	assert.ok(
+		isSafeCorrection(
+			'Tell @Sam_perkins she went home he was tired.',
+			'Tell @Sam_perkins she went home. He was tired.',
+		),
+	);
+	assert.ok(isSafeCorrection('He dont\nknow she is late.', "He doesn't\nknow. She is late."));
+	assert.ok(isSafeCorrection('She went home. he was tired.', 'She went home. He was tired.'));
+});
+
+test('rejects arbitrary or extra sentences presented as a split', () => {
+	const runOn = 'She went home he was tired.';
+	rejects(
+		runOn,
+		'She went home. Dogs barked loudly.',
+		'She went home. They were tired.',
+		'She went home. he was tired.',
+		'She went home.  He was tired.',
+		'She went home. He invented that story.',
+		'She went home. He was tired. He slept.',
+		'She went home. He was tired. I changed the verb.',
+		'She went home. He was tired. Hope this helps.',
+		'She went home. He was tired. Explanation: run-on.',
+		'Sure, she went home. He was tired.',
+		'She went home.\nHe was tired.',
+		'She went home. “He was tired.”',
+	);
+	rejects('She went home.', 'She went home. He was tired.');
+	rejects('He tired she went home.', 'She went home. He tired.');
+	rejects('She went home\nhe was tired.', 'She went home. He was tired.');
+	rejects('She counted 3 cats he ran away.', 'She counted 4 cats. He ran away.');
+	rejects('Tell @Sam she went home he was tired.', 'Tell @Ada she went home. He was tired.');
+	rejects('She said “go home he was tired”.', 'She said "go home. He was tired".');
+});
+
 test('rejects model introductions, explanations and status messages', () => {
 	const text = 'She went home.';
 	rejects(

@@ -5,17 +5,32 @@ import type { Edit, Sentence } from '../src/types.ts';
 import chat from './chat.ts';
 import type { Example } from './example.ts';
 import mail from './mail.ts';
+import publicMail from './publicMail.ts';
+import rewrites from './rewrites.ts';
 import technical from './technical.ts';
 
+const heldOut = process.argv.includes('--writing');
 const cases: (Example & { id: string })[] = [];
-for (const [group, examples] of Object.entries({ mail, chat, technical })) {
+const groups: Record<string, Example[]> = heldOut
+	? Object.fromEntries(
+			Object.entries(publicMail).map(([url, sentences]) => [
+				url.split('/').at(-1),
+				sentences.map((text) => ({ text })),
+			]),
+		)
+	: { mail, chat, technical };
+for (const [group, examples] of Object.entries(groups)) {
 	for (const [i, example] of examples.entries()) {
 		cases.push({ id: `${group}-${i + 1}`, ...example });
 	}
 }
 
 const clean = cases.filter(({ expected }) => !expected).length;
-assert(cases.length >= 50 && clean * 2 >= cases.length && clean < cases.length);
+assert(
+	cases.length >= 50 &&
+		clean * 2 >= cases.length &&
+		(heldOut ? clean === cases.length : clean < cases.length),
+);
 assert.equal(new Set(cases.map(({ text }) => text)).size, cases.length, 'Duplicate input');
 
 function apply(text: string, edits: Edit[]) {
@@ -29,19 +44,57 @@ function apply(text: string, edits: Edit[]) {
 	return corrected + text.slice(offset);
 }
 
+function median(times: number[]) {
+	times.sort((a, b) => a - b);
+	return Math.round(
+		(times[Math.floor(times.length / 2)] + times[Math.floor((times.length - 1) / 2)]) / 2,
+	);
+}
+
+async function compareRewrites(model: string, base: string, headers: Record<string, string>) {
+	const times: number[] = [];
+	const byTone: Record<string, { offered: number; total: number; medianMs: number }> = {};
+	let shortened = 0;
+	for (const [tone, inputs] of Object.entries(rewrites)) {
+		let offered = 0;
+		const durations = [];
+		for (const text of inputs) {
+			const start = performance.now();
+			const res = await fetch(`${base}/rewrite`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ text, tone }),
+			});
+			assert(res.ok, `${model} ${tone}: HTTP ${res.status}`);
+			const { rewrite } = (await res.json()) as { rewrite: string | null };
+			durations.push(performance.now() - start);
+			if (!rewrite) continue;
+			offered++;
+			if (tone === 'shorter' && rewrite.split(/\s+/).length < text.split(/\s+/).length) shortened++;
+		}
+		times.push(...durations);
+		byTone[tone] = { offered, total: inputs.length, medianMs: median(durations) };
+	}
+	console.log(JSON.stringify({ model, byTone, shortened, rewriteMedianMs: median(times) }));
+}
+
 async function compare(model: string) {
 	const extensionId = 'abcdefghijklmnopabcdefghijklmnop';
 	const server = createGeorgeServer(extensionId, { defaultModel: model });
 	await once(server.listen(0, '127.0.0.1'), 'listening');
 	const address = server.address();
 	assert(address && typeof address !== 'string');
-	const url = `http://127.0.0.1:${address.port}/v1/check`;
+	const base = `http://127.0.0.1:${address.port}/v1`;
+	const headers = {
+		Origin: `chrome-extension://${extensionId}`,
+		'Content-Type': 'application/json',
+	};
 
 	async function check(sentence: Sentence) {
 		const start = performance.now();
-		const response = await fetch(url, {
+		const response = await fetch(`${base}/check`, {
 			method: 'POST',
-			headers: { Origin: `chrome-extension://${extensionId}`, 'Content-Type': 'application/json' },
+			headers,
 			body: JSON.stringify({ sentences: [sentence] }),
 		});
 		assert(response.ok, `${model} ${sentence.id}: HTTP ${response.status}`);
@@ -68,9 +121,7 @@ async function compare(model: string) {
 			} else if (!edits.length) missed.push(id);
 			else if (corrected !== expected) different.push(id);
 		}
-		times.sort((a, b) => a - b);
-		const middle = Math.floor(times.length / 2);
-		const median = (times[middle] + times[Math.floor((times.length - 1) / 2)]) / 2;
+		const medianMs = median(times);
 		console.log(
 			JSON.stringify({
 				model,
@@ -82,11 +133,12 @@ async function compare(model: string) {
 				missed,
 				different,
 				warmupMs: Math.round(warmup.ms),
-				medianMs: Math.round(median),
+				medianMs,
 				p95Ms: Math.round(times[Math.ceil(times.length * 0.95) - 1]),
-				meetsTargets: flagged.length / clean < 0.05 && median < 1000,
+				meetsTargets: flagged.length / clean < 0.05 && medianMs < 1000,
 			}),
 		);
+		if (heldOut) await compareRewrites(model, base, headers);
 	} finally {
 		await server[Symbol.asyncDispose]();
 	}

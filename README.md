@@ -20,8 +20,14 @@ Leave that window open. The launcher starts George on `127.0.0.1:4747` and start
 ## Use George
 
 - In a blank Gmail draft, type `We saw cat in the garden.` and pause. Click the underline under **cat** to apply **a cat** or choose **Dismiss**. The first check may take longer while the model loads.
+- When a paragraph has several suggestions, place the cursor in it and click **Fix all** to apply the first suggestion for each non-overlapping issue. This edits the paragraph immediately.
+- For a rewrite, select up to 1,600 characters in an editable field, click the green **G**, and pick **More formal**, **Friendlier**, **Shorter**, or **Clearer**. Compare the preview with the original. **Copy** leaves the draft alone, **Try again** asks for another version, and only **Replace** changes the selection. Press **Esc** to close. Check names, facts and dates before replacing; the automatic checks are not foolproof.
 - The power button controls the current site. **Local suggestions** toggles only the model across enabled sites. **Model** defaults to `qwen3.5:2b`; pull `qwen3.5:4b` before switching to it.
 - **George offline**: start the launcher above and check the extension ID. **Ollama offline**: check that Ollama is running. Harper keeps working either way.
 - Press `Ctrl+C` to stop the launcher. To start at Windows sign-in, rerun the launcher command with `-Action Install` appended. Use `-Action Uninstall` to remove the shortcut.
+
+## Compare local models
+
+With Ollama running and both models installed, run `node --experimental-strip-types packages/george-server/eval/compare.ts --writing` from the repository root. It measures false flags on [84 held-out sentences from public GSA email bulletins](packages/george-server/eval/publicMail.ts), then tests [24 rewrite prompts](packages/george-server/eval/rewrites.ts). An offered rewrite passed the filters, not a human quality review. The public emails are not a sample of your own writing.
 
 George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).

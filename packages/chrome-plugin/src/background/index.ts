@@ -47,6 +47,9 @@ import {
 	type Request,
 	type ResetDomainRequest,
 	type Response,
+	type RewriteRequest,
+	type RewriteResponse,
+	type RewriteTone,
 	type SetActivationKeyRequest,
 	type SetConfigRequest,
 	type SetDefaultDomainsStatusRequest,
@@ -202,6 +205,8 @@ function handleRequest(message: Request, sender?: chrome.runtime.MessageSender):
 			return handleLint(message, sender);
 		case 'llmLint':
 			return handleLlmLint(message, sender);
+		case 'rewrite':
+			return handleRewrite(message, sender);
 		case 'getLocalModelState':
 			return handleGetLocalModelState(message, sender);
 		case 'getLocalModelSettings':
@@ -381,14 +386,27 @@ async function getLocalModelSettings(): Promise<LocalModelSettings> {
 	return { enabled: localModelEnabled === true, model: localModelName };
 }
 
-function requestGeorge(model: string, sentences?: LlmLintRequest['sentences']) {
-	return fetch(`http://127.0.0.1:4747/v1/${sentences ? 'check' : 'status'}`, {
+function requestGeorge(
+	model: string,
+	sentences?: LlmLintRequest['sentences'],
+	rewrite?: { text: string; tone: RewriteTone; attempt: number },
+) {
+	return fetch(`http://127.0.0.1:4747/v1/${rewrite ? 'rewrite' : sentences ? 'check' : 'status'}`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ model: model || undefined, sentences }),
+		body: JSON.stringify(
+			rewrite
+				? {
+						model: model || undefined,
+						text: rewrite.text,
+						tone: rewrite.tone,
+						attempt: rewrite.attempt,
+					}
+				: { model: model || undefined, sentences },
+		),
 		credentials: 'omit',
 		redirect: 'error',
-		signal: AbortSignal.timeout(sentences ? 120_000 : 4000),
+		signal: AbortSignal.timeout(rewrite || sentences ? 120_000 : 4000),
 	});
 }
 
@@ -441,6 +459,49 @@ async function handleLlmLint(
 		return { kind: 'llmLint', results: data.results };
 	} catch {
 		return empty;
+	}
+}
+
+async function handleRewrite(
+	req: RewriteRequest,
+	sender?: chrome.runtime.MessageSender,
+): Promise<RewriteResponse> {
+	const offline: RewriteResponse = { kind: 'rewrite', rewrite: null, error: 'offline' };
+	if (!(await shouldLintForRequest(req, sender))) {
+		return { kind: 'rewrite', rewrite: null, error: 'disabled' };
+	}
+	const { enabled, model } = await getLocalModelSettings();
+	if (!enabled) return { kind: 'rewrite', rewrite: null, error: 'disabled' };
+
+	const text = typeof req.text === 'string' ? req.text.trim() : '';
+	const tone: RewriteTone = req.tone;
+	const attempt = req.attempt ?? 0;
+	if (
+		!text ||
+		text.length > 1600 ||
+		(tone !== 'formal' && tone !== 'friendlier' && tone !== 'shorter' && tone !== 'clearer') ||
+		!Number.isInteger(attempt) ||
+		attempt < 0 ||
+		attempt > 100
+	) {
+		return offline;
+	}
+
+	try {
+		const response = await requestGeorge(model, undefined, { text, tone, attempt });
+		if (!response.ok) return offline;
+		const data: { rewrite: string | null } = await response.json();
+		if (
+			data === null ||
+			typeof data !== 'object' ||
+			!('rewrite' in data) ||
+			(data.rewrite !== null && (typeof data.rewrite !== 'string' || data.rewrite.length > 2000))
+		) {
+			return offline;
+		}
+		return { kind: 'rewrite', rewrite: data.rewrite };
+	} catch {
+		return offline;
 	}
 }
 

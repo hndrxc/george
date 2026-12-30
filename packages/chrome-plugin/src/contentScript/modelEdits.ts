@@ -4,6 +4,8 @@ import type { ModelEdit } from '../protocol';
 
 const words = new Intl.Segmenter('en', { granularity: 'word' });
 
+type Reason = Pick<UnpackedLint, 'lint_kind' | 'lint_kind_pretty' | 'message_html'>;
+
 function widenInsertion(
 	sentence: string,
 	offset: number,
@@ -45,6 +47,66 @@ function contextHash(sentence: string, edit: ModelEdit): string {
 	return `-${((Math.imul(hash ^ edit.start, 16777619) ^ edit.end) >>> 0) + 1}`;
 }
 
+const agreementForms = [
+	['am', 'is', 'are'],
+	['was', 'were'],
+	['has', 'have'],
+	['does', 'do'],
+	["isn't", "aren't"],
+	["wasn't", "weren't"],
+	["hasn't", "haven't"],
+	["doesn't", "don't"],
+	['go', 'goes'],
+	['say', 'says'],
+	['make', 'makes'],
+	['need', 'needs'],
+	['seem', 'seems'],
+	['want', 'wants'],
+];
+
+function reason(
+	lint_kind: Reason['lint_kind'],
+	lint_kind_pretty: string,
+	message_html: string,
+): Reason {
+	return { lint_kind, lint_kind_pretty, message_html };
+}
+
+function reasonForEdit(sentence: string, { start, end, replacement }: ModelEdit): Reason {
+	const from = sentence.slice(start, end).trim();
+	const to = replacement.trim();
+	const word = /[\p{L}\p{N}]/u;
+	if (from === to) return reason('Formatting', 'Spacing', 'Adjust the spacing here.');
+	if (/^[.!?]/.test(to) && start > 0 && end < sentence.length && word.test(sentence.slice(end))) {
+		return reason('Punctuation', 'Run-on sentence', 'Split this into two sentences.');
+	}
+	if (!from) {
+		return word.test(to)
+			? reason('Grammar', 'Missing word', 'Add the missing word.')
+			: reason('Punctuation', 'Missing punctuation', 'Add the missing punctuation.');
+	}
+	const before = from.toLowerCase().replaceAll('’', "'");
+	const after = to.toLowerCase().replaceAll('’', "'");
+	if (!to) {
+		if (!word.test(from))
+			return reason('Punctuation', 'Unneeded punctuation', 'Remove this punctuation.');
+		const previous = sentence.slice(0, start).trimEnd().split(/\s+/).at(-1);
+		const next = sentence.slice(end).trimStart().split(/\s+/, 1)[0];
+		return previous?.toLowerCase() === before || next.toLowerCase() === before
+			? reason('Repetition', 'Repeated word', 'Remove the repeated word.')
+			: reason('Grammar', 'Unneeded word', 'Remove the unneeded word.');
+	}
+	if (before === after)
+		return reason('Capitalization', 'Capitalization', 'Fix the capitalization.');
+	if (agreementForms.some((forms) => forms.includes(before) && forms.includes(after))) {
+		return reason('Agreement', 'Verb agreement', 'Make the verb agree with its subject.');
+	}
+	if (before.replace(/\p{P}/gu, '') === after.replace(/\p{P}/gu, '')) {
+		return reason('Punctuation', 'Punctuation', 'Adjust the punctuation here.');
+	}
+	return reason('WordChoice', 'Word Choice', 'Use a different word here.');
+}
+
 export function projectEdits(sentence: string, edits: ModelEdit[]): UnpackedLint[] {
 	const lints: UnpackedLint[] = [];
 	for (const edit of edits) {
@@ -58,9 +120,7 @@ export function projectEdits(sentence: string, edits: ModelEdit[]): UnpackedLint
 			source: sentence,
 			span: { start, end },
 			problem_text: problem,
-			message_html: 'Suggested by your local model.',
-			lint_kind: 'WordChoice',
-			lint_kind_pretty: 'Word Choice',
+			...reasonForEdit(sentence, edit),
 			context_hash: contextHash(sentence, edit),
 			suggestions: [
 				{

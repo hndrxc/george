@@ -1,7 +1,6 @@
 import type { UnpackedLint, UnpackedLintGroups } from 'lint-framework';
 import ProtocolClient from '../ProtocolClient';
 import type { ModelSentence } from '../protocol';
-import { isGoogleDocsPage } from './googleDocs';
 import { projectEdits } from './modelEdits';
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
@@ -12,10 +11,12 @@ const batchSize = 8;
 
 type State = { domain: string; enabled?: boolean; ignored?: Set<string> };
 type Entry = {
+	before: string;
 	firstSeen: number;
 	lastSeen: number;
 	lints?: UnpackedLint[];
 };
+type Batch = { sentence: ModelSentence; entries: Entry[] };
 
 function hasFourWords(sentence: string): boolean {
 	let count = 0;
@@ -27,7 +28,7 @@ function hasFourWords(sentence: string): boolean {
 
 export default class LocalModel {
 	private state?: State;
-	private entries = new Map<string, Entry>();
+	private entries = new Map<string, Entry[]>();
 	private timer?: number;
 	private sending = false;
 	private retryAt = 0;
@@ -79,18 +80,24 @@ export default class LocalModel {
 	private expire = () => {
 		const now = Date.now();
 		let next = Number.POSITIVE_INFINITY;
-		for (const [key, entry] of this.entries) {
-			const remaining = entry.lastSeen + forgetMs - now;
-			if (remaining <= 0) this.entries.delete(key);
-			else next = Math.min(next, remaining);
+		for (const [sentence, entries] of this.entries) {
+			for (let i = entries.length - 1; i >= 0; i--) {
+				const remaining = entries[i].lastSeen + forgetMs - now;
+				if (remaining <= 0) entries.splice(i, 1);
+				else next = Math.min(next, remaining);
+			}
+			if (entries.length === 0) this.entries.delete(sentence);
 		}
 		this.timer =
 			next === Number.POSITIVE_INFINITY ? undefined : window.setTimeout(this.expire, next);
 	};
 
-	private async submit(state: State, batch: Map<Entry, ModelSentence>) {
+	private async submit(state: State, batch: Batch[]) {
 		this.sending = true;
-		const results = await ProtocolClient.llmLint(state.domain, Array.from(batch.values()));
+		const results = await ProtocolClient.llmLint(
+			state.domain,
+			batch.map(({ sentence }) => sentence),
+		);
 		if (this.state !== state) return;
 		this.sending = false;
 		if (!results.length) {
@@ -100,9 +107,12 @@ export default class LocalModel {
 		}
 		this.backoff = 2000;
 		let i = 0;
-		for (const [entry, sentence] of batch) {
+		for (const { sentence, entries } of batch) {
 			const { edits } = results[i++];
-			if (Date.now() - entry.lastSeen < forgetMs) entry.lints = projectEdits(sentence.text, edits);
+			const lints = projectEdits(sentence.text, edits);
+			for (const entry of entries) {
+				if (Date.now() - entry.lastSeen < forgetMs) entry.lints = lints;
+			}
 		}
 		this.update();
 	}
@@ -113,9 +123,9 @@ export default class LocalModel {
 
 		const now = Date.now();
 		const results: UnpackedLint[] = [];
-		let batch: Map<Entry, ModelSentence> | undefined;
+		let batch: Batch[] | undefined;
 		let groups: UnpackedLint[][] | undefined;
-		const occurrences = isGoogleDocsPage() ? new Map<string, number>() : undefined;
+		const occurrences = new Map<string, number>();
 		let previous = '';
 		for (const { segment, index } of sentences.segment(text)) {
 			const sentence = segment.trim();
@@ -123,22 +133,28 @@ export default class LocalModel {
 			const before = previous.slice(-1000);
 			previous = sentence;
 			if (sentence.length > 1600) continue;
-			let key: string;
-			if (occurrences) {
-				const ordinal = occurrences.get(sentence) ?? 0;
-				occurrences.set(sentence, ordinal + 1);
-				key = `${ordinal}:${sentence}`;
-			} else {
-				key = `${before.length}:${before}${sentence}`;
-			}
-			const entry = this.entries.get(key);
-			if (!entry || now - entry.lastSeen >= forgetMs) {
+			const ordinal = occurrences.get(sentence) ?? 0;
+			occurrences.set(sentence, ordinal + 1);
+			let matches = this.entries.get(sentence);
+			if (!matches) {
 				if (!hasFourWords(sentence)) continue;
 				if (!this.state) void this.loadState(domain);
-				this.entries.set(key, { firstSeen: now, lastSeen: now });
+				matches = [];
+				this.entries.set(sentence, matches);
+			}
+			if (matches.length > ordinal + 1 && matches[ordinal].before !== before) {
+				const other = matches.findIndex(
+					(candidate, i) => i > ordinal && candidate.before === before,
+				);
+				if (other !== -1) [matches[ordinal], matches[other]] = [matches[other], matches[ordinal]];
+			}
+			const entry = matches[ordinal];
+			if (!entry || now - entry.lastSeen >= forgetMs) {
+				matches[ordinal] = { firstSeen: now, lastSeen: now, before };
 				if (this.timer === undefined) this.timer = window.setTimeout(this.expire, forgetMs);
 				continue;
 			}
+			entry.before = before;
 			entry.lastSeen = now;
 			if (!entry.lints) {
 				if (
@@ -148,10 +164,19 @@ export default class LocalModel {
 					now - entry.firstSeen < stableMs
 				)
 					continue;
-				batch ??= new Map();
-				if (batch.size < batchSize && !batch.has(entry)) {
-					batch.set(entry, { id: String(batch.size), text: sentence, before });
+				batch ??= [];
+				let item = batch.find(
+					({ sentence: input }) => input.text === sentence && input.before === before,
+				);
+				if (!item) {
+					if (batch.length >= batchSize) continue;
+					item = {
+						sentence: { id: String(batch.length), text: sentence, before },
+						entries: [],
+					};
+					batch.push(item);
 				}
+				item.entries.push(entry);
 				continue;
 			}
 			if (!entry.lints.length) continue;

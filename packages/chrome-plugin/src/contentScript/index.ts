@@ -5,6 +5,8 @@ import isWordPress from '../isWordPress';
 import ProtocolClient from '../ProtocolClient';
 import { createGoogleDocsBridgeSync, isGoogleDocsPage } from './googleDocs';
 import LocalModel from './llm';
+import { installParagraphFixes } from './paragraphFixes';
+import { installWritingTools } from './writingTools';
 
 if (isWordPress() || isSubstack()) {
 	ProtocolClient.setDomainEnabled(window.location.hostname, true, false);
@@ -17,6 +19,7 @@ const llm = new LocalModel(() => {
 const fw = new LintFramework(
 	async (text, domain, options) => {
 		const harper = await ProtocolClient.lint(text, domain, options);
+		refreshParagraphFixes();
 		return { ...harper, LocalModel: llm.peek(text, domain, harper) };
 	},
 	{
@@ -43,6 +46,8 @@ ProtocolClient.getOpenSuggestionsOnHover()
 	.catch((error) => console.error('Failed to load suggestion hover setting:', error));
 
 const syncGoogleDocsBridge = createGoogleDocsBridgeSync(fw);
+const refreshParagraphFixes = installParagraphFixes(fw);
+installWritingTools(fw);
 
 // Firefox suspends an idle event page after 30 seconds. One ping every 20 seconds from the top
 // frame of each tab keeps it alive; pinging from every frame on every tick costs real CPU on pages

@@ -1,10 +1,12 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { createChecker } from './checker.ts';
+import { createRewriter, type Rewrite, type RewriteInput, rewriteTones } from './rewrite.ts';
 import type { Check, Sentence } from './types.ts';
 
 export type GeorgeServerOptions = {
 	defaultModel?: string;
 	checkForModel?: (model: string) => Check;
+	rewriteForModel?: (model: string) => Rewrite;
 	ollamaPort?: number;
 	ollamaTimeoutMs?: number;
 };
@@ -15,6 +17,7 @@ const routes: Record<string, string> = {
 	'/health': 'GET',
 	'/v1/check': 'POST',
 	'/v1/status': 'POST',
+	'/v1/rewrite': 'POST',
 };
 
 function isSentence(value: unknown): value is Sentence {
@@ -30,9 +33,37 @@ function isSentence(value: unknown): value is Sentence {
 	);
 }
 
+function parseRewrite(body: {
+	text?: unknown;
+	tone?: unknown;
+	attempt?: unknown;
+}): RewriteInput | null {
+	const { text, tone } = body;
+	const attempt = body.attempt === undefined ? 0 : body.attempt;
+	if (
+		typeof text !== 'string' ||
+		text.length === 0 ||
+		text.length > 1600 ||
+		text.trim() !== text ||
+		typeof tone !== 'string' ||
+		!(rewriteTones as readonly string[]).includes(tone) ||
+		typeof attempt !== 'number' ||
+		!Number.isInteger(attempt) ||
+		attempt < 0 ||
+		attempt > 100
+	) {
+		return null;
+	}
+	return { text, tone: tone as RewriteInput['tone'], attempt };
+}
+
 async function readBody(
 	req: IncomingMessage,
-): Promise<{ model?: string; sentences?: unknown } | 400 | 413> {
+): Promise<
+	| { model?: string; sentences?: unknown; text?: unknown; tone?: unknown; attempt?: unknown }
+	| 400
+	| 413
+> {
 	if (Number(req.headers['content-length']) > maxBytes) return 413;
 
 	const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -75,7 +106,9 @@ export function createGeorgeServer(extensionId: string, options: GeorgeServerOpt
 	const origin = `chrome-extension://${extensionId}`;
 	const defaultModel = options.defaultModel ?? 'qwen3.5:2b';
 	const checkForModel = options.checkForModel ?? createChecker;
+	const rewriteForModel = options.rewriteForModel ?? createRewriter;
 	const checkers = new Map<string, Check>();
+	const rewriters = new Map<string, Rewrite>();
 	let queue = Promise.resolve();
 
 	return createServer(async (req, res) => {
@@ -113,6 +146,25 @@ export function createGeorgeServer(extensionId: string, options: GeorgeServerOpt
 		if (req.url === '/v1/status') {
 			const status = await statusFor(model, options);
 			return res.writeHead(200, jsonHeaders).end(JSON.stringify(status));
+		}
+		if (req.url === '/v1/rewrite') {
+			const input = parseRewrite(body);
+			if (!input) return res.writeHead(400).end();
+			queue = queue.then(async () => {
+				try {
+					let rewrite = rewriters.get(model);
+					if (!rewrite) {
+						rewrite = rewriteForModel(model);
+						rewriters.set(model, rewrite);
+					}
+					const rewritten = await rewrite(input);
+					if (res.destroyed) return;
+					res.writeHead(200, jsonHeaders).end(JSON.stringify({ rewrite: rewritten ?? null }));
+				} catch {
+					if (!res.destroyed) res.writeHead(503).end();
+				}
+			});
+			return;
 		}
 		const { sentences } = body;
 		if (!Array.isArray(sentences) || sentences.length > 32 || !sentences.every(isSentence)) {

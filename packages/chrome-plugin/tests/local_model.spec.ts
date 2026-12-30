@@ -107,7 +107,7 @@ test('Identical sentences shifted by earlier text keep the right span', async ({
 	await expect(editor).toHaveValue(`${prefix}We had cake for dessert.`);
 });
 
-test('Sends each sentence once per context, including short context but not short targets', async ({
+test('Deduplicates identical text and context in a batch, including short context but not short targets', async ({
 	context,
 	page,
 }) => {
@@ -121,6 +121,67 @@ test('Sends each sentence once per context, including short context but not shor
 	await waitForRequest(stub, (s) => s.text === pie);
 	await expect(highlight(page, 'desert')).toHaveCount(2);
 	expect(stub.sentences().map(({ text }) => text)).toEqual([cake, pie]);
+});
+
+test('Changing the preceding sentence does not resend or misplace the following sentence', async ({
+	context,
+	page,
+}) => {
+	const stub = await installModel(context);
+	const editor = getTextarea(page);
+	const before = 'We like warm pie today.';
+	const after = 'We really like warm pie today.';
+	const cakeSentences = () => stub.sentences().filter(({ text }) => text === cake);
+	await editor.fill(`${before} ${cake}`);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	expect(cakeSentences()).toHaveLength(1);
+
+	await editor.fill(`${after} ${cake}`);
+	await expect(highlight(page, 'desert')).toBeVisible();
+	await waitForRequest(stub, (s) => s.text === after);
+	expect(cakeSentences()).toHaveLength(1);
+	expect(await page.locator('#harper-highlight').count()).toBe(1);
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(editor).toHaveValue(`${after} We had cake for dessert.`);
+});
+
+test('Identical sentences keep separate context-specific spans', async ({ context, page }) => {
+	const stub = await installModel(context, {
+		respond: (sentence) => {
+			if (!sentence.text.includes('desert')) return [];
+			const at = sentence.text.indexOf('desert');
+			return [
+				{
+					start: at,
+					end: at + 6,
+					replacement: sentence.before?.includes('Bananas') ? 'pudding' : 'dessert',
+				},
+			];
+		},
+	});
+	const editor = getTextarea(page);
+	const apples = 'Apples grow in sunny orchards.';
+	const bananas = 'Bananas grow in sunny orchards.';
+	await editor.fill(`${apples} ${cake} ${bananas} ${cake}`);
+	await expect(highlight(page, 'desert')).toHaveCount(2);
+	expect(
+		stub
+			.sentences()
+			.filter(({ text }) => text === cake)
+			.map(({ before }) => before),
+	).toEqual([apples, bananas]);
+
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "dessert"').click();
+	await expect(editor).toHaveValue(`${apples} We had cake for dessert. ${bananas} ${cake}`);
+	await expect(highlight(page, 'desert')).toHaveCount(1);
+
+	expect(await clickHarperHighlight(page, 'desert')).toBe(true);
+	await page.getByTitle('Click to replace "desert" with "pudding"').click();
+	await expect(editor).toHaveValue(
+		`${apples} We had cake for dessert. ${bananas} We had cake for pudding.`,
+	);
 });
 
 test('UTF-16 offsets land on the intended word and apply undoes cleanly', async ({

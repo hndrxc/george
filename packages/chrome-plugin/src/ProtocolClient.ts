@@ -15,6 +15,9 @@ import {
 	type LocalModelStatus,
 	type ModelResult,
 	type ModelSentence,
+	type RewriteRequest,
+	type RewriteResponse,
+	type RewriteTone,
 	type SetDomainStatusResponse,
 	type SetLocalModelEnabledRequest,
 	type WeirpackMeta,
@@ -99,6 +102,33 @@ export default class ProtocolClient {
 			return response?.results ?? [];
 		} catch {
 			return [];
+		}
+	}
+
+	public static async rewrite(
+		domain: string,
+		text: string,
+		tone: RewriteTone,
+		attempt: number,
+	): Promise<{ rewrite: string | null; error?: 'offline' | 'disabled' }> {
+		try {
+			const request: RewriteRequest = { kind: 'rewrite', domain, text, tone, attempt };
+			const response: RewriteResponse = await chrome.runtime.sendMessage(request);
+			if (response?.kind !== 'rewrite') return { rewrite: null, error: 'offline' };
+			if (response.error === 'disabled') return { rewrite: null, error: 'disabled' };
+			if (response.error !== undefined && response.error !== 'offline') {
+				return { rewrite: null, error: 'offline' };
+			}
+			if (
+				response.rewrite !== null &&
+				(typeof response.rewrite !== 'string' || response.rewrite.length > 2000)
+			) {
+				return { rewrite: null, error: 'offline' };
+			}
+			if (response.error === 'offline') return { rewrite: null, error: 'offline' };
+			return { rewrite: response.rewrite };
+		} catch {
+			return { rewrite: null, error: 'offline' };
 		}
 	}
 

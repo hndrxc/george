@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer, type RequestListener, request } from 'node:http';
 import { type TestContext, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -54,6 +54,18 @@ function post(base: string, sentences: unknown) {
 		method: 'POST',
 		headers,
 		body: JSON.stringify({ sentences }),
+	});
+}
+
+function postRewrite(
+	base: string,
+	body: unknown,
+	rewriteHeaders: Record<string, string> = headers,
+) {
+	return fetch(`${base}/v1/rewrite`, {
+		method: 'POST',
+		headers: rewriteHeaders,
+		body: JSON.stringify(body),
 	});
 }
 
@@ -366,4 +378,213 @@ test('status requires the exact origin, POST and a JSON object', async (t) => {
 		available: true,
 	});
 	assert.equal(hits.count, 1);
+});
+
+test('rewrite requires the exact origin, POST preflight and JSON content type', async (t) => {
+	let calls = 0;
+	const base = await start(t, async () => [], {
+		rewriteForModel: () => async () => {
+			calls++;
+			return 'Please send me the file.';
+		},
+	});
+	const body = { text: 'Send me the file.', tone: 'formal' };
+	for (const other of [undefined, 'null', 'https://example.org', `${origin}/`, `${origin}x`]) {
+		const denied: Record<string, string> = { 'content-type': 'application/json' };
+		if (other) denied.origin = other;
+		const response = await postRewrite(base, body, denied);
+		assert.equal(response.status, 403);
+		assert.equal(response.headers.get('access-control-allow-origin'), null);
+		const preflight = await fetch(`${base}/v1/rewrite`, {
+			method: 'OPTIONS',
+			headers: { ...denied, 'access-control-request-method': 'POST' },
+		});
+		assert.equal(preflight.status, 403);
+	}
+	assert.equal(calls, 0);
+	const preflight = await fetch(`${base}/v1/rewrite`, {
+		method: 'OPTIONS',
+		headers: {
+			origin,
+			'access-control-request-method': 'POST',
+			'access-control-request-headers': 'Content-Type',
+		},
+	});
+	assert.equal(preflight.status, 204);
+	assert.equal(preflight.headers.get('access-control-allow-methods'), 'POST');
+	assert.equal((await fetch(`${base}/v1/rewrite`, { headers: { origin } })).status, 405);
+	assert.equal(
+		(
+			await fetch(`${base}/v1/rewrite`, {
+				method: 'POST',
+				headers: { origin },
+				body: JSON.stringify(body),
+			})
+		).status,
+		415,
+	);
+	const ok = await postRewrite(base, body);
+	assert.equal(ok.status, 200);
+	assert.equal(ok.headers.get('access-control-allow-origin'), origin);
+	assert.equal(ok.headers.get('cache-control'), 'no-store');
+	assert.deepEqual(await ok.json(), { rewrite: 'Please send me the file.' });
+	assert.equal(calls, 1);
+});
+
+test('rewrite validates text, tone, attempt and model before rewriting', async (t) => {
+	const seen: unknown[] = [];
+	const base = await start(t, async () => [], {
+		rewriteForModel: () => async (input) => {
+			seen.push(input);
+			return 'Done.';
+		},
+	});
+	assert.equal(
+		(await fetch(`${base}/v1/rewrite`, { method: 'POST', headers, body: '{' })).status,
+		400,
+	);
+	assert.equal(
+		(await fetch(`${base}/v1/rewrite`, { method: 'POST', headers, body: '[]' })).status,
+		400,
+	);
+	const valid = { text: 'Send me the file.', tone: 'formal' };
+	const oversized = JSON.stringify(valid).padEnd(128 * 1024 + 1);
+	assert.equal(
+		(await fetch(`${base}/v1/rewrite`, { method: 'POST', headers, body: oversized })).status,
+		413,
+	);
+	for (const body of [
+		{},
+		{ tone: 'formal' },
+		{ text: 'Send me the file.' },
+		{ ...valid, text: '' },
+		{ ...valid, text: '   ' },
+		{ ...valid, text: ' Send me the file.' },
+		{ ...valid, text: 'Send me the file. ' },
+		{ ...valid, text: 5 },
+		{ ...valid, text: null },
+		{ ...valid, text: '\u{1f600}'.repeat(801) },
+		{ ...valid, tone: 'casual' },
+		{ ...valid, tone: 'Formal' },
+		{ ...valid, tone: '' },
+		{ ...valid, tone: null },
+		{ ...valid, tone: 5 },
+		{ ...valid, tone: ['formal'] },
+		{ ...valid, attempt: -1 },
+		{ ...valid, attempt: 101 },
+		{ ...valid, attempt: 0.5 },
+		{ ...valid, attempt: '1' },
+		{ ...valid, attempt: null },
+		{ ...valid, attempt: true },
+		{ ...valid, attempt: [1] },
+		{ ...valid, model: 'llama3:latest' },
+		{ ...valid, model: 'qwen3.5:2b ' },
+		{ ...valid, model: 123 },
+		{ ...valid, model: null },
+	]) {
+		const response = await postRewrite(base, body);
+		assert.equal(response.status, 400, JSON.stringify(body));
+		assert.ok(!(await response.text()).includes('Send me the file'));
+	}
+	assert.deepEqual(seen, []);
+	for (const tone of ['formal', 'friendlier', 'shorter', 'clearer'] as const) {
+		assert.equal((await postRewrite(base, { text: 'Send me the file.', tone })).status, 200);
+	}
+	assert.equal(
+		(await postRewrite(base, { text: '\u{1f600}'.repeat(800), tone: 'shorter', attempt: 100 }))
+			.status,
+		200,
+	);
+	assert.deepEqual(seen, [
+		{ text: 'Send me the file.', tone: 'formal', attempt: 0 },
+		{ text: 'Send me the file.', tone: 'friendlier', attempt: 0 },
+		{ text: 'Send me the file.', tone: 'shorter', attempt: 0 },
+		{ text: 'Send me the file.', tone: 'clearer', attempt: 0 },
+		{ text: '\u{1f600}'.repeat(800), tone: 'shorter', attempt: 100 },
+	]);
+});
+
+test('rewrite returns null without a rewrite and isolates rewriters by model', async (t) => {
+	const created: string[] = [];
+	const base = await start(t, async () => [], {
+		rewriteForModel(model) {
+			created.push(model);
+			return async ({ tone }) => (tone === 'shorter' ? null : `Rewritten with ${model}.`);
+		},
+	});
+	assert.deepEqual(await (await postRewrite(base, { text: 'Send it.', tone: 'formal' })).json(), {
+		rewrite: 'Rewritten with qwen3.5:2b.',
+	});
+	assert.deepEqual(
+		await (
+			await postRewrite(base, { text: 'Send it.', tone: 'formal', model: 'qwen3.5:4b' })
+		).json(),
+		{ rewrite: 'Rewritten with qwen3.5:4b.' },
+	);
+	assert.deepEqual(await (await postRewrite(base, { text: 'Send it.', tone: 'shorter' })).json(), {
+		rewrite: null,
+	});
+	assert.deepEqual(created, ['qwen3.5:2b', 'qwen3.5:4b']);
+});
+
+test('rewrite backend failures return 503 without text and do not stall later rewrites', async (t) => {
+	let calls = 0;
+	const base = await start(t, async () => [], {
+		rewriteForModel:
+			() =>
+			async ({ text }) => {
+				calls++;
+				if (calls === 1) throw new Error(text);
+				return 'Please send me the file.';
+			},
+	});
+	const failed = await postRewrite(base, { text: 'Send me the file.', tone: 'formal' });
+	assert.equal(failed.status, 503);
+	assert.equal(await failed.text(), '');
+	assert.deepEqual(
+		await (await postRewrite(base, { text: 'Send me the file.', tone: 'formal' })).json(),
+		{
+			rewrite: 'Please send me the file.',
+		},
+	);
+	assert.equal(calls, 2);
+});
+
+test('rewrite shares the serial queue with checks', async (t) => {
+	let active = 0;
+	let peak = 0;
+	const checkGate = new EventEmitter();
+	const checkEntered = new EventEmitter();
+	const order: string[] = [];
+	const base = await start(
+		t,
+		async () => {
+			order.push('check:start');
+			peak = Math.max(peak, ++active);
+			checkEntered.emit('entered');
+			await once(checkGate, 'release');
+			active--;
+			order.push('check:end');
+			return [];
+		},
+		{
+			rewriteForModel: () => async () => {
+				peak = Math.max(peak, ++active);
+				order.push('rewrite');
+				active--;
+				return 'Please send me the file.';
+			},
+		},
+	);
+	const checking = post(base, [sentence]);
+	await once(checkEntered, 'entered');
+	const rewriting = postRewrite(base, { text: 'Send me the file.', tone: 'formal' });
+	await setImmediate();
+	await setImmediate();
+	assert.deepEqual(order, ['check:start']);
+	checkGate.emit('release');
+	assert.deepEqual(await (await checking).json(), { results: [{ id: 'a', edits: [] }] });
+	assert.deepEqual(await (await rewriting).json(), { rewrite: 'Please send me the file.' });
+	assert.deepEqual(order, ['check:start', 'check:end', 'rewrite']);
+	assert.equal(peak, 1);
 });
