@@ -11,7 +11,14 @@ import { join } from 'node:path';
 import { createDeduplicator } from './duplicates.ts';
 import { gradeRows, reviewers } from './grade.ts';
 import { parseReview, type Verdict } from './review.ts';
-import { type Attempt, type Batch, exposure, requestBatch, type Teacher } from './teacher.ts';
+import {
+	type Attempt,
+	type Batch,
+	exposure,
+	pilotAccount,
+	requestBatch,
+	type Teacher,
+} from './teacher.ts';
 import { type Candidate, type Pair, quotas, type Row, type Task } from './types.ts';
 import { validate } from './validate.ts';
 
@@ -46,7 +53,7 @@ function nextBatches(state: State) {
 	return batches;
 }
 
-function identify(task: Task, pair: Pair): Row {
+export function identify(task: Task, pair: Pair): Row {
 	const { input, output } = pair;
 	const id = createHash('sha256')
 		.update(JSON.stringify([task, input, output]))
@@ -55,7 +62,7 @@ function identify(task: Task, pair: Pair): Row {
 	return { id, task, input, output };
 }
 
-function writeAtomic(path: string, data: string) {
+export function writeAtomic(path: string, data: string) {
 	const temp = `${path}.tmp`;
 	writeFileSync(temp, data, { mode: 0o600, flush: true });
 	renameSync(temp, path);
@@ -141,6 +148,7 @@ async function generate(
 	key: string,
 	duplicate: (candidate: Candidate) => string | null,
 ) {
+	const account = pilotAccount(teacher, state.attempts, save);
 	for (let round = 0; round < 5; round++) {
 		const batches = nextBatches(state);
 		if (!batches.length) return;
@@ -149,7 +157,7 @@ async function generate(
 			i += group.length;
 			const outcomes = await Promise.allSettled(
 				group.map(async (batch) => {
-					const items = await requestBatch(batch, state.attempts, teacher, save, key);
+					const items = await requestBatch(batch, account, teacher, key);
 					for (const item of items) {
 						const reason = validate(batch.task, item);
 						const candidate = reason ? null : identify(batch.task, item as Pair);

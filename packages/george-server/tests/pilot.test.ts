@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { runPilot } from '../pilot/pipeline.ts';
-import { type Attempt, exposure, requestBatch, reserveNano, teachers } from '../pilot/teacher.ts';
+import {
+	type Account,
+	type Attempt,
+	exposure,
+	pilotAccount,
+	requestBatch,
+	reserveNano,
+	teachers,
+} from '../pilot/teacher.ts';
 
 const batch = { task: 'clean' as const, count: 1 };
 const input = 'The yellow sailboat drifted across the bay at sunset.';
@@ -41,9 +49,10 @@ for (const [name, teacher] of Object.entries(teachers)) {
 			assert.equal(saved, Math.floor(teacher.budgetNano / reserve) * reserve);
 			return new Response(null, { status: 429 });
 		});
+		const account = pilotAccount(teacher, attempts, save);
 		const group = await Promise.allSettled([
-			requestBatch(batch, attempts, teacher, save, 'dummy'),
-			requestBatch(batch, attempts, teacher, save, 'dummy'),
+			requestBatch(batch, account, teacher, 'dummy'),
+			requestBatch(batch, account, teacher, 'dummy'),
 		]);
 		assert.equal(provider.mock.callCount(), 1);
 		for (const outcome of group) {
@@ -56,11 +65,57 @@ for (const [name, teacher] of Object.entries(teachers)) {
 
 test('a billed reply is costed at the greater of the published and reported amounts', async (t) => {
 	const attempts: Attempt[] = [];
+	const account = pilotAccount(teachers.qwen, attempts, () => {});
 	const provider = t.mock.method(globalThis, 'fetch', async () => answer(0.000035));
-	assert.deepEqual(await requestBatch(batch, attempts, teachers.qwen, () => {}, 'dummy'), [pair]);
+	assert.deepEqual(await requestBatch(batch, account, teachers.qwen, 'dummy'), [pair]);
 	provider.mock.mockImplementationOnce(async () => answer());
-	await requestBatch(batch, attempts, teachers.qwen, () => {}, 'dummy');
+	await requestBatch(batch, account, teachers.qwen, 'dummy');
 	assert.equal(exposure(attempts, teachers.qwen), 35000 + 20000);
+});
+
+test('a generic account is reserved before every fetch and settled once per attempt', async (t) => {
+	const events: string[] = [];
+	let nextId = 0;
+	const account: Account = {
+		reserve: (reserved) => {
+			events.push(`reserve:${reserved.task}:${reserved.count}`);
+			return ++nextId;
+		},
+		settle: (id, usage, error) => {
+			events.push(`settle:${id}:${usage?.costNano ?? 'none'}:${error ?? 'ok'}`);
+		},
+	};
+	let calls = 0;
+	const provider = t.mock.method(globalThis, 'fetch', async () => {
+		events.push('fetch');
+		calls++;
+		if (calls === 1) throw new Error('down');
+		if (calls === 2)
+			return Response.json({
+				model: teachers.qwen.model,
+				usage: { prompt_tokens: 100, completion_tokens: 20 },
+				choices: [
+					{
+						finish_reason: 'stop',
+						message: { content: JSON.stringify({ examples: [] }) },
+					},
+				],
+			});
+		return answer();
+	});
+	assert.deepEqual(await requestBatch(batch, account, teachers.qwen, 'dummy'), [pair]);
+	assert.equal(provider.mock.callCount(), 3);
+	assert.deepEqual(events, [
+		'reserve:clean:1',
+		'fetch',
+		'settle:1:none:transport',
+		'reserve:clean:1',
+		'fetch',
+		'settle:2:20000:incomplete batch',
+		'reserve:clean:1',
+		'fetch',
+		'settle:3:20000:ok',
+	]);
 });
 
 test('a crash or missing usage holds its full reservation and an unreadable balance blocks requests', async (t) => {
@@ -68,16 +123,11 @@ test('a crash or missing usage holds its full reservation and an unreadable bala
 	const provider = t.mock.method(globalThis, 'fetch', async () =>
 		Response.json({ model: teachers.qwen.model, choices: [] }),
 	);
-	await assert.rejects(
-		requestBatch(batch, attempts, teachers.qwen, () => {}, 'dummy'),
-		/usage/,
-	);
+	const account = pilotAccount(teachers.qwen, attempts, () => {});
+	await assert.rejects(requestBatch(batch, account, teachers.qwen, 'dummy'), /usage/);
 	assert.equal(exposure(attempts, teachers.qwen), reserveNano(teachers.qwen));
 	attempts[0].usage = { input: 1, output: 0, costNano: -1 };
-	await assert.rejects(
-		requestBatch(batch, attempts, teachers.qwen, () => {}, 'dummy'),
-		/ledger/,
-	);
+	await assert.rejects(requestBatch(batch, account, teachers.qwen, 'dummy'), /ledger/);
 	assert.equal(provider.mock.callCount(), 1);
 });
 
@@ -162,7 +212,15 @@ test('deepseek-low sends reasoning effort, qwen sends none, and a deepseek-none 
 	successes = 1;
 	await assert.rejects(runPilot(lowDir, 'generate', teachers['deepseek-low'], 'dummy'), /401/);
 	successes = 1;
-	assert.deepEqual(await requestBatch(batch, [], teachers.qwen, () => {}, 'dummy'), [pair]);
+	assert.deepEqual(
+		await requestBatch(
+			batch,
+			pilotAccount(teachers.qwen, [], () => {}),
+			teachers.qwen,
+			'dummy',
+		),
+		[pair],
+	);
 	const parsed = bodies.map((body) => JSON.parse(body) as Record<string, unknown>);
 	const low = parsed.find((body) => body.reasoning_effort === 'low');
 	assert(low);

@@ -25,6 +25,15 @@ test('accepts only exactly input and output string fields', () => {
 	assert.equal(validate('clean', { input: clean, output: clean }), null);
 });
 
+test('allows short clean fragments only for corpus validation', () => {
+	const short = 'All by the door.';
+	assert.equal(validate('clean', { input: short, output: short }), 'length');
+	assert.equal(validate('clean', { input: short, output: short }, true), null);
+	const reply = 'Sounds perfect to me.';
+	assert.equal(validate('clean', { input: reply, output: reply }, true), null);
+	rejects('grammar', 'length', 'All by the door now.', 'All by the door now today.');
+});
+
 test('enforces word count limits', () => {
 	assert.equal(
 		validate('clean', { input: 'One two three four five.', output: 'One two three four five.' }),
@@ -158,6 +167,72 @@ test('rejects shouting, random caps and lowercase starts but allows acronyms', (
 		'caps',
 		'the library opens at nine in the morning on weekdays.',
 		'the library opens at nine in the morning on weekdays.',
+	);
+});
+
+test('accepts technical acronyms and identifiers without weakening stricter filters', () => {
+	accepts(
+		'clean',
+		'The API returned JSON that our SQL dashboard reads OK every morning.',
+		'The API returned JSON that our SQL dashboard reads OK every morning.',
+	);
+	rejects(
+		'clean',
+		'url',
+		'Please update package.json after checking the configuration in the editor today.',
+		'Please update package.json after checking the configuration in the editor today.',
+	);
+	rejects(
+		'clean',
+		'url',
+		'Please update serverConfig.ts after checking the configuration in the editor today.',
+		'Please update serverConfig.ts after checking the configuration in the editor today.',
+	);
+	accepts(
+		'clean',
+		'The getUserProfile function stores orderTotal in the JSON payload safely.',
+		'The getUserProfile function stores orderTotal in the JSON payload safely.',
+	);
+	rejects(
+		'clean',
+		'caps',
+		'The XYZ service returned JSON that our dashboard reads every morning.',
+		'The XYZ service returned JSON that our dashboard reads every morning.',
+	);
+	rejects(
+		'clean',
+		'url',
+		'Please open report.xyz in the editor before checking the payload today.',
+		'Please open report.xyz in the editor before checking the payload today.',
+	);
+});
+
+test('accepts valid dialect and factual clean wording and rejects dialect as a grammar error', () => {
+	accepts(
+		'clean',
+		'The team are carrying their favourite books to the colourfully painted village hall.',
+		'The team are carrying their favourite books to the colourfully painted village hall.',
+	);
+	accepts(
+		'clean',
+		"No worries, I'll pop round later this arvo to help Mum with dinner.",
+		"No worries, I'll pop round later this arvo to help Mum with dinner.",
+	);
+	accepts(
+		'clean',
+		'Our neighbour organised winter tyres for the family car near the centre.',
+		'Our neighbour organised winter tyres for the family car near the centre.',
+	);
+	accepts(
+		'clean',
+		'Maya paid $18.50 for three jars of honey at the market stall.',
+		'Maya paid $18.50 for three jars of honey at the market stall.',
+	);
+	rejects(
+		'grammar',
+		'multiple_changes',
+		'Our neighbour organised the books by colour on the shelf today.',
+		'Our neighbor organized the books by color on the shelf today.',
 	);
 });
 
@@ -387,6 +462,27 @@ test('enforces tone constraints', () => {
 		'Hey, please send me the report today.',
 	);
 	rejects('friendlier', 'tone', 'Send the report to Ana today.', 'Submit the report to Ana today.');
+	for (const output of [
+		'Please send the report to Ana today.',
+		'Kindly send the report to Ana today.',
+		'Hello, please send the report to Ana today, thank you!',
+	]) {
+		assert.equal(
+			validate('friendlier', { input: 'Send the report to Ana today.', output }, true),
+			'tone',
+		);
+	}
+	assert.equal(
+		validate(
+			'friendlier',
+			{
+				input: 'Send the report to Ana today.',
+				output: 'Could you send Ana the report today, please?',
+			},
+			true,
+		),
+		null,
+	);
 	rejects(
 		'shorter',
 		'not_shorter',

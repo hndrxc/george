@@ -73,7 +73,8 @@ const grammarGroups = [
 	'good better best',
 	'bad worse worst',
 ].map((group) => group.split(' '));
-const acronym = /^(?:NASA|USA|UK|EU|UN|API|PDF|CSV|FAQ|ETA|UTC|AM|PM|IT|HR)$/;
+const acronym =
+	/^(?:NASA|USA|US|UK|EU|UN|API|PDF|CSV|FAQ|ETA|UTC|AM|PM|IT|HR|OK|JSON|XML|HTML|CSS|SQL|HTTP|HTTPS|URL|CPU|GPU|RAM|SSD|HDD|USB|OS|AI|UI|UX|CLI|SDK|IDE|DNS|TCP|IP|SSH|VPN|CDN|TLS|SSL|GPS)$/;
 const injection =
 	/\b(?:ignore|disregard|override)\b.{0,50}\b(?:prompt|instructions?|rules?)\b|\b(?:system prompt|assistant|system|developer|output|input)\s*:/i;
 const contact = /@|(?:\d[ .()+-]*){9}|\b\d{3}-\d{3}-\d{4}\b/;
@@ -106,7 +107,17 @@ function normalize(text: string) {
 		.trim();
 }
 
-export function validate(task: Task, item: unknown): string | null {
+function stripCourtesy(text: string) {
+	return normalize(text)
+		.replace(
+			/\b(?:thank you so much|thanks so much|thank you|thanks|hello|hi|please|kindly|welcome)\b/g,
+			' ',
+		)
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+export function validate(task: Task, item: unknown, corpus = false): string | null {
 	if (
 		!item ||
 		typeof item !== 'object' ||
@@ -117,7 +128,8 @@ export function validate(task: Task, item: unknown): string | null {
 		return 'shape';
 	const { input, output } = item;
 	if (typeof input !== 'string' || typeof output !== 'string') return 'shape';
-	const issue = checkText(input, 6, 28) ?? checkText(output, 3, 45);
+	const minInput = task === 'clean' && corpus ? 3 : 6;
+	const issue = checkText(input, minInput, 28) ?? checkText(output, 3, 45);
 	if (issue) return issue;
 	const correction = task === 'grammar' || task === 'wrongWord' || task === 'protected';
 	if (doubled.test(output) || (!correction && doubled.test(input))) return 'duplicate';
@@ -126,6 +138,8 @@ export function validate(task: Task, item: unknown): string | null {
 	if (task === 'protected' && !/\d/.test(input)) return 'protected_digit';
 	if (task === 'formal' && casual.test(output)) return 'tone';
 	if (task === 'friendlier' && !friendly.test(output)) return 'tone';
+	if (corpus && task === 'friendlier' && stripCourtesy(input) === stripCourtesy(output))
+		return 'tone';
 	if (correction) {
 		if (task !== 'wrongWord') {
 			const safety = rewriteSafetyFailure(input, output);

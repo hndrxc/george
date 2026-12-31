@@ -62,7 +62,7 @@ The separate latency comparison used the same 60 development checks and 24 rewri
 
 ## Synthetic data pilot
 
-This optional developer tool is separate from George. **Only `generate` and `grade` make paid requests.** It sends writing instructions and synthetic scenario choices to a DeepInfra teacher, never browser text, files, or evaluation examples. The optional second argument picks the teacher: `qwen` (default), `deepseek-none` or `deepseek-low`. Each has its own ledger folder (`run/` for `qwen`, `run/<teacher>/` otherwise) and cap ($1, $0.15 or $0.45). Run from `packages/george-server` in PowerShell with Node 22.12+:
+This optional developer tool is separate from George. **Only `generate`, `grade` and `corpus build` make paid requests.** The teacher receives synthetic writing instructions. The reviewers receive synthetic pairs, never browser drafts, personal mail or evaluation examples. The optional second argument for the 500-pair pilot picks the teacher: `qwen` (default), `deepseek-none` or `deepseek-low`. Each has its own ledger folder (`run/` for `qwen`, `run/<teacher>/` otherwise) and cap ($1, $0.15 or $0.45). Run from `packages/george-server` in PowerShell with Node 22.13+:
 
 ```powershell
 node --experimental-strip-types pilot/index.ts status
@@ -76,6 +76,14 @@ Keep the ignored `pilot/run/` directory intact, especially `state.json`. Rerun `
 
 Review every pair in `pilot/run/pending.jsonl` independently. Check grammar labels, realistic wording, factual fidelity and requested tone. Put one decision per pending ID in `pilot/run/verdicts.json`, for example `{"<id>":"approve","<other-id>":"meaning"}`. Use `incorrect`, `ambiguous`, `meaning`, `style`, `duplicate` or `unsafe` to reject a pair. Run `node --experimental-strip-types pilot/index.ts review` to apply the complete set offline. Only approved rows enter `approved.jsonl`. `summary.json` reports usage, unresolved charges, rejections and category shortfalls. To replace rejected rows, run `generate` again and review just the new batch.
 
-`grade` is the second paid action: GLM-5.3-Flash checks each pending pair, then Qwen4-35B-A3B checks the pairs GLM approved, with per-folder caps of $0.10 and $0.15. It writes `verdicts.json` for `review` and keeps its checks and spending in `grades.json`; edit `verdicts.json` before `review` if needed.
+`grade` uses GLM-5.3-Flash to check each pending pair, then Qwen4-35B-A3B checks the pairs GLM approved, with per-folder caps of $0.10 and $0.15. It writes `verdicts.json` for `review` and keeps its checks and spending in `grades.json`; edit `verdicts.json` before `review` if needed.
+
+### 5,000-pair checkpoint
+
+Run `node --experimental-strip-types pilot/index.ts corpus status` offline to rebuild `pilot/run/corpus/summary.json` and `approved.jsonl`. Keep the entire `corpus/` directory, including `ledger.sqlite`. If the ledger is missing, restore it from backup. Never reinitialize to resume.
+
+- `corpus init` is for first use only. It imports approved Qwen and DeepSeek-low examples from the pilot ledgers, checks both sides for duplicates and benchmark overlap, and queues them for fresh review. The originals stay untouched.
+- `corpus build` starts or resumes the paid run. DeepSeek-low fills the remaining categories. Both reviewers must approve each pair. Generation, review, retries and unresolved reservations share a single $2 limit, separate from the pilots. Check current [DeepSeek](https://deepinfra.com/deepseek-ai/DeepSeek-V4.1-Flash-1214/api), [GLM](https://deepinfra.com/zai-org/GLM-5.3-Flash/api) and [Qwen4](https://deepinfra.com/Qwen/Qwen4-35B-A3B/api) prices before starting. If interrupted, check the PID in `corpus/lock` before removing a stale lock.
+- Inspect a sample before expanding. To remove bad approvals, put a JSON object mapping each approved ID to its rejection reason in `corpus/exclusions.json`, then run `corpus exclude` offline. Only `corpus build` can fill the resulting gaps.
 
 George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).

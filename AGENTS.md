@@ -1,6 +1,6 @@
 # George session handoff
 
-**Next: M8.3a.** M8.2 is complete on `george/m8-pilot` (`da029fb66e`). No custom model has been trained. After each milestone, update this line, the checklist, verified results, spend and outstanding risks. Use one branch per milestone and stop at each review checkpoint.
+**Next: review M8.3a before M8.3b.** The pilot is committed on `george/m8-pilot` (`021d40b4dc`). M8.3a reached 5,000 on `george/m8.3a-corpus`. Stop here until review and a new spending cap. No custom model has been trained. After each milestone, update this line, the checklist, verified results, spend and outstanding risks. Use one branch per milestone and stop at each review checkpoint.
 
 George runs Harper immediately and one local Ollama model for grammar and rewrites on Windows (RTX 4060 Laptop, 8 GB). Chrome calls the local server on `127.0.0.1:4747`. See [README.md](README.md) for setup, benchmarks and pilot commands. Never send drafts, personal emails or benchmark examples to DeepInfra.
 
@@ -14,20 +14,24 @@ George runs Harper immediately and one local Ollama model for grammar and rewrit
 
 - [x] Stricter review and tone prompts: `pilot/index.ts grade <teacher>` has GLM-5.3-Flash then Qwen4-35B-A3B fill a checklist, and code decides the verdict. It rejected all 68 planted mistakes and 6 of 48 known-good pairs. New `formal`, `friendlier` and `shorter` prompts. `friendlier` review approval rose from 4 of 27 to 23 of 29, `formal` from 12 of 28 to 16 of 17. `run/deepseek-low/` holds 499 approved pairs (one `friendlier` slot open), with no near-duplicates against Qwen's 500 when checked before the 55 replacements. Biome, TypeScript and 39 pilot tests passed.
 
-Open before scaling: use `deepseek-low`. Only 26% of requested `friendlier` pairs survive, partly because two 12-pair batches hit the 8,192-token output cap, so use smaller batches. The 500 `deepseek-none` pairs remain ungraded by the new gate. Quotas, caps and the single-file ledger still assume 500 pairs.
+- [x] M8.3a: 5,000 approved pairs (939 re-reviewed pilot pairs, 4,061 new): 2,000 clean, 1,000 grammar, 556 wrong-word, 444 protected and 250 per rewrite mode. DeepSeek-low generates, GLM and Qwen4 independently check. SQLite integrity, both approvals for every exported row, exact export agreement, duplicate and benchmark checks, unchanged source ledger hashes, TypeScript, Biome and 49 focused tests passed. `just` was unavailable.
+
+Review findings: a 56-pair sample and targeted checks exposed forced combinations of software and household tasks and some meaning changes. Withheld 588 technical pairs by topic as a precaution, plus nine individual exclusions. Separated topics, filled all 597 slots and inspected 32 replacements across all tasks. Weekdays appear in 333 of 5,000 outputs, only one among newly generated pairs. Repetitive openings and unnatural wording still need sampling; two reviewers are not ground truth. The 500 `deepseek-none` pairs remain outside the corpus.
 
 [Independent benchmark](packages/george-server/eval/independent-results.csv): strict `gemma4:e2b-it-qat` is the daily recommendation, not the server default (`qwen3.5:2b`). Gemma: 92.5% exact fixes, 4.2% false flags, 227 ms grammar and 160 ms rewrite medians under load, 1.5 GiB VRAM. `qwen3.5:4b-q8_0` had 29 useful rewrites and 3 meaning changes per 100 requests versus Gemma's 27 and 5.
 
 ## Resume safely
 
-From the repo root, run `node --experimental-strip-types packages/george-server/pilot/index.ts status` offline. Preserve the ignored `packages/george-server/pilot/run/` directory: `state.json` is the spending and review ledger, `summary.json` reports costs, `approved.jsonl` holds accepted pairs. If absent, recover the original ledger before resuming. Never reset it to bypass a cap.
+From the repo root, run `node --experimental-strip-types packages/george-server/pilot/index.ts corpus status` offline with Node 22.13+. Preserve the ignored `packages/george-server/pilot/run/` directory, including the original `state.json` pilot ledgers and all of `corpus/`. The corpus spending and review ledger is `corpus/ledger.sqlite`; `corpus/summary.json` reports exposure and `corpus/approved.jsonl` holds the 5,000 pairs. If absent, recover the original ledger before resuming. Never reset it to bypass a cap.
+
+M8.3a has a separate $2 cap for generation and review combined. Recorded usage $1.407178786, unresolved reservations $0.477880320, total exposure $1.885059106. Keep all 65 reservations: one teacher transport failure and 64 Qwen4 requests interrupted by a shell timeout. `corpus build` spends money. The cap does not authorize M8.3b.
 
 DeepInfra Qwen3 235B Instruct 2507 cost $0.03613 of the $1 pilot cap, with no unresolved charges. All DeepSeek pilot work cost $0.27333 of a separate $1 cap, with no unresolved charges: $0.00845 reasoning off, $0.07893 low, $0.04957 grading and $0.13638 reviewer testing. `generate` and `grade` spend money, as do the untracked scripts in `pilot/run/review/`. The pilot stops at 500 pairs. Estimates are not authorization: confirm scope and a spending cap before paid work. Recheck [teacher pricing](https://deepinfra.com/Qwen/Qwen3-235B-A22B-Instruct-2507/api).
 Projected additional cost for 45,000 pairs in the M8.3c mix: about $6.30 generation and $3.50 grading at pilot rates, plus $5–$25 for initial cloud training. Total estimate $15–$35, excluding coding-assistant usage and electricity.
 
 ## Roadmap (M8 counts are cumulative)
 
-- [ ] M8.3a — Scale storage, deduplication and independent review before raising the quota. Reach 5,000, then inspect a sample. Include chat, fragments, technical text, contractions, protected facts and valid dialect variants. Avoid repetitive scheduling templates and unnecessary edits.
+- [x] M8.3a — Scaled storage, deduplication and independent review. Reached 5,000 and inspected samples including chat, fragments, technical text, contractions, protected facts and valid dialect variants.
 - [ ] M8.3b — Reach 15,000. Check category balance, duplicates, false corrections, meaning changes and cost per approved pair before continuing.
 - [ ] M8.3c — Reach 45,000. Proposed mix: 18,000 clean, 9,000 grammar, 5,000 wrong-word, 9,000 tone and 4,000 difficult or protected cases.
 - [ ] M8.4 — Export versioned conversational JSONL with provenance. Group similar examples before splitting training and validation; keep independent benchmarks untouched.

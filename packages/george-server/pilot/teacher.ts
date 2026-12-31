@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { messages } from './prompts.ts';
-import type { Task } from './types.ts';
+import type { Style, Task } from './types.ts';
 
 export type Teacher = {
 	model: string;
@@ -50,6 +50,10 @@ export function reserveNano(teacher: Teacher) {
 export type Usage = { input: number; output: number; costNano: number };
 export type Attempt = { task: Task; count: number; usage?: Usage; error?: string };
 export type Batch = { task: Task; count: number };
+export type Account = {
+	reserve(batch: Batch): number;
+	settle(id: number, usage: Usage | undefined, error?: string): void;
+};
 
 export function exposure(attempts: Attempt[], teacher: Teacher) {
 	const reserve = reserveNano(teacher);
@@ -71,6 +75,26 @@ export function exposure(attempts: Attempt[], teacher: Teacher) {
 		total += usage?.costNano ?? reserve;
 	}
 	return total;
+}
+
+export function pilotAccount(teacher: Teacher, attempts: Attempt[], save: () => void): Account {
+	return {
+		reserve(batch) {
+			if (exposure(attempts, teacher) + reserveNano(teacher) > teacher.budgetNano)
+				throw new Error('Pilot spending limit reached.');
+			attempts.push({ task: batch.task, count: batch.count });
+			save();
+			return attempts.length;
+		},
+		settle(id, usage, error) {
+			const attempt = attempts[id - 1];
+			if (usage) attempt.usage = usage;
+			if (error !== undefined) {
+				attempt.error = error;
+				save();
+			}
+		},
+	};
 }
 
 type ReportedUsage = { prompt_tokens: number; completion_tokens: number; estimated_cost?: number };
@@ -128,21 +152,23 @@ export type RequestSpec = {
 export async function requestJson<T>(
 	teacher: Teacher,
 	batch: Batch,
-	attempts: Attempt[],
+	account: Account,
 	specFor: (attempt: number) => RequestSpec,
 	accept: (parsed: unknown) => T | null,
-	save: () => void,
 	key: string,
 	timeout = 90_000,
 ): Promise<T> {
 	for (let retry = 0; retry <= 2; retry++) {
 		if (retry) await delay(1000 * 2 ** (retry - 1));
-		if (exposure(attempts, teacher) + reserveNano(teacher) > teacher.budgetNano)
-			throw new Error('Pilot spending limit reached.');
-		const attempt: Attempt = { ...batch };
-		attempts.push(attempt);
-		save();
-		const spec = specFor(attempts.length);
+		const id = account.reserve(batch);
+		const spec = specFor(id);
+		if (
+			Buffer.byteLength(JSON.stringify([spec.messages, spec.response_format])) + 512 >
+			teacher.maxInput
+		) {
+			account.settle(id, undefined, 'prompt too large');
+			throw new Error('Prompt too large for teacher.');
+		}
 		const body = JSON.stringify({
 			model: teacher.model,
 			messages: spec.messages,
@@ -162,23 +188,21 @@ export async function requestJson<T>(
 				signal: AbortSignal.timeout(timeout),
 			});
 		} catch {
-			attempt.error = 'transport';
-			save();
+			account.settle(id, undefined, 'transport');
 			continue;
 		}
 		if (!response.ok) {
-			attempt.error = `HTTP ${response.status}`;
-			save();
+			const error = `HTTP ${response.status}`;
+			account.settle(id, undefined, error);
 			await response.body?.cancel();
 			if ([408, 429, 500, 502, 503, 504].includes(response.status)) continue;
-			throw new Error(`DeepInfra returned ${attempt.error}.`);
+			throw new Error(`DeepInfra returned ${error}.`);
 		}
 		let answer: unknown;
 		try {
 			answer = await response.json();
 		} catch {
-			attempt.error = 'invalid response';
-			save();
+			account.settle(id, undefined, 'invalid response');
 			continue;
 		}
 		const { choices, usage, model } = answer as {
@@ -186,39 +210,50 @@ export async function requestJson<T>(
 			usage: ReportedUsage;
 			model: string;
 		};
-		if (model !== teacher.model || !usage)
+		if (model !== teacher.model || !usage) {
+			account.settle(id, undefined, 'invalid response');
 			throw new Error('Unconfirmed teacher or usage. Stopping.');
-		attempt.usage = charge(usage, teacher);
+		}
+		let charged: Usage;
+		try {
+			charged = charge(usage, teacher);
+		} catch (error) {
+			account.settle(id, undefined, error instanceof Error ? error.message : 'invalid response');
+			throw error;
+		}
 		const choice = choices?.[0];
+		let error: string | undefined;
+		let result: T | null = null;
 		if (choice?.finish_reason === 'stop' && typeof choice.message?.content === 'string') {
 			let parsed: unknown = null;
 			try {
 				parsed = JSON.parse(choice.message.content);
 			} catch {
-				attempt.error = 'invalid JSON';
+				error = 'invalid JSON';
 			}
-			const result = accept(parsed);
-			if (result !== null) return result;
+			result = accept(parsed);
 		}
-		attempt.error ??= 'incomplete batch';
-		save();
+		if (result !== null) {
+			account.settle(id, charged);
+			return result;
+		}
+		account.settle(id, charged, error ?? 'incomplete batch');
 	}
 	throw new Error('Teacher retry limit reached.');
 }
 
 export async function requestBatch(
-	batch: Batch,
-	attempts: Attempt[],
+	batch: Batch & { style?: Style; seed?: number },
+	account: Account,
 	teacher: Teacher,
-	save: () => void,
 	key: string,
 ) {
 	return requestJson(
 		teacher,
 		batch,
-		attempts,
+		account,
 		(attempt) => ({
-			messages: messages(batch.task, batch.count, attempt),
+			messages: messages(batch.task, batch.count, batch.seed ?? attempt, batch.style),
 			response_format: responseFormat,
 			temperature: 0.85,
 		}),
@@ -229,7 +264,6 @@ export async function requestBatch(
 				? (examples as unknown[])
 				: null;
 		},
-		save,
 		key,
 	);
 }
