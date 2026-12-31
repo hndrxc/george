@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { runCorpus } from './corpus.ts';
+import { auditCorpus, runCorpus } from './corpus.ts';
 import { runPilot } from './pipeline.ts';
 import { teachers } from './teacher.ts';
 
@@ -9,12 +9,15 @@ try {
 	if (action === 'corpus') {
 		const command = option ?? 'status';
 		const dir = fileURLToPath(new URL('./run/', import.meta.url));
-		const summary = await runCorpus(
-			dir,
-			command,
-			command === 'build' ? process.env.DEEPINFRA_API_KEY : undefined,
-			console.log,
-		);
+		const summary =
+			command === 'audit'
+				? auditCorpus(dir)
+				: await runCorpus(
+						dir,
+						command,
+						command === 'build' ? process.env.DEEPINFRA_API_KEY : undefined,
+						console.log,
+					);
 		console.log(JSON.stringify(summary));
 	} else {
 		const teacherName = option ?? 'qwen';

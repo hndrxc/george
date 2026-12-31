@@ -14,7 +14,7 @@ type Entry = {
 	pair: number;
 	input: string;
 	output: string;
-	meaning: string;
+	meaning: string | Record<string, string>;
 	change: string;
 	note: string;
 };
@@ -35,7 +35,7 @@ function row(id: string, task: Task, input: string, output: string): Row {
 	return { id, task, input, output };
 }
 
-function good(task: Task): Omit<Entry, 'pair' | 'note'> {
+function good(task: Task) {
 	return {
 		input: corrections.includes(task) ? 'error' : 'correct',
 		output: 'correct',
@@ -141,6 +141,46 @@ test('qwen4 only receives glm-approved rows and a second run sends nothing', asy
 	const calls = provider.mock.callCount();
 	assert.deepEqual(await gradeRows(rows, grades, () => {}, 'dummy'), verdicts);
 	assert.equal(provider.mock.callCount(), calls);
+});
+
+test('either reviewer can reject a rewrite on actors, details or intent alone', async (t) => {
+	const rows = [
+		row('actor', 'clearer', 'The report was filed by our team.', 'The report was filed.'),
+		row('fact', 'clearer', 'We packed the box with the blue lid.', 'We packed the box.'),
+		row('intent', 'clearer', 'A call would be helpful.', 'Call me.'),
+		row('safe', 'clearer', 'The proof was checked by the editor.', 'The editor checked the proof.'),
+	];
+	const unchanged = { actors: 'same', facts: 'same', intent: 'same' };
+	install(t, (model, asked) =>
+		asked.map(({ input, pair }) => {
+			const meaning = { ...unchanged };
+			if (input === rows[0].input) meaning.actors = 'changed';
+			if (input === rows[1].input && model === reviewers.qwen4.model) meaning.facts = 'uncertain';
+			if (input === rows[2].input) meaning.intent = 'changed';
+			return entry(pair, 'clearer', { meaning });
+		}),
+	);
+	const grades: Parameters<typeof gradeRows>[1] = {};
+	assert.deepEqual(await gradeRows(rows, grades, () => {}, 'dummy'), {
+		actor: 'meaning',
+		fact: 'meaning',
+		intent: 'meaning',
+		safe: 'approve',
+	});
+	assert.deepEqual(Object.keys(grades.qwen4?.checks ?? {}), ['fact', 'safe']);
+});
+
+test('an incomplete rewrite comparison cannot approve a pair', async (t) => {
+	const rewrite = row('request', 'formal', 'Can you fix the issue?', 'Fix the issue.');
+	install(t, (_, __, call) => [
+		entry(1, 'formal', {
+			meaning:
+				call === 0
+					? { actors: 'same', facts: 'same' }
+					: { actors: 'same', facts: 'same', intent: 'changed' },
+		}),
+	]);
+	assert.deepEqual(await gradeRows([rewrite], {}, () => {}, 'dummy'), { request: 'meaning' });
 });
 
 for (const kind of ['incomplete', 'duplicated'] as const) {

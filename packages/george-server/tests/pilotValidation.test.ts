@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Task } from '../pilot/types.ts';
-import { validate } from '../pilot/validate.ts';
+import { generationIssue, validate } from '../pilot/validate.ts';
 
 function accepts(task: Task, input: string, output: string) {
 	assert.equal(validate(task, { input, output }), null, `${task}: ${input} -> ${output}`);
@@ -9,6 +9,14 @@ function accepts(task: Task, input: string, output: string) {
 
 function rejects(task: Task, code: string, input: string, output: string) {
 	assert.equal(validate(task, { input, output }), code, `${task}: ${input} -> ${output}`);
+}
+
+function generationRejects(task: Task, code: string, input: string, output: string) {
+	assert.equal(generationIssue(task, { input, output }), code, `${task}: ${input} -> ${output}`);
+}
+
+function generationAccepts(task: Task, input: string, output: string) {
+	assert.equal(generationIssue(task, { input, output }), null, `${task}: ${input} -> ${output}`);
 }
 
 test('accepts only exactly input and output string fields', () => {
@@ -500,5 +508,473 @@ test('enforces tone constraints', () => {
 		'tone',
 		'Please send the report to Ana today.',
 		'Please kindly send the complete report to Ana during the course of today.',
+	);
+});
+
+test('generationIssue rejects shorter inputs padded with a repeated phrase', () => {
+	generationRejects(
+		'shorter',
+		'repeated_padding',
+		'I just wanted to let you know that the report is ready and I just wanted to let you know that everyone can read it today.',
+		'The report is ready and everyone can read it today.',
+	);
+	generationRejects(
+		'shorter',
+		'repeated_padding',
+		'Please review the attached file, please REVIEW the attached file before the meeting today.',
+		'Please review the attached file before the meeting today.',
+	);
+	generationAccepts(
+		'shorter',
+		'I just wanted to let you know that the report is ready for everyone to read.',
+		'The report is ready for everyone to read.',
+	);
+	generationAccepts(
+		'shorter',
+		'Please review the report and review the summary before the team meeting today.',
+		'Please review the report and summary before the team meeting today.',
+	);
+	generationAccepts(
+		'shorter',
+		'I just wanted to let you know that the report is ready for everyone to read.',
+		'The report is ready, the report is ready for everyone to read.',
+	);
+	generationAccepts(
+		'clearer',
+		'I just wanted to let you know that the report is ready and I just wanted to let you know that everyone can read it today.',
+		'The report is ready and everyone can read it today.',
+	);
+});
+
+test('generationIssue rejects formal rewrites that lose a first-person actor', () => {
+	generationRejects(
+		'formal',
+		'lost_actor',
+		'We’ve received the invoice.',
+		'The invoice has been received.',
+	);
+	generationRejects(
+		'formal',
+		'lost_actor',
+		"I've sent the file to Ana.",
+		'The file was sent to Ana.',
+	);
+	generationRejects(
+		'formal',
+		'lost_actor',
+		'We will review your application.',
+		'Your application will be reviewed.',
+	);
+	generationAccepts('formal', 'We’ve received the invoice.', 'We have received the invoice.');
+	generationAccepts(
+		'formal',
+		"We've received the invoice.",
+		'The invoice has been received by us.',
+	);
+	generationAccepts('formal', 'I sent the file to Ana.', 'The file was sent by me.');
+	generationRejects(
+		'formal',
+		'lost_actor',
+		"We've received the invoice.",
+		'The team has received the invoice.',
+	);
+	generationRejects('formal', 'lost_actor', 'I sent the file to Ana.', 'We sent the file to Ana.');
+	generationRejects(
+		'formal',
+		'lost_actor',
+		'The committee sent the file yesterday.',
+		'The file was sent yesterday.',
+	);
+	generationRejects(
+		'clearer',
+		'lost_actor',
+		"We've received the invoice.",
+		'The invoice has been received.',
+	);
+});
+
+test('formal requests can stay questions or use polite wording, not bare commands', () => {
+	const input = 'Can you look over the updated report?';
+	generationRejects('formal', 'lost_request', input, 'Review the updated report.');
+	generationAccepts('formal', input, 'Could you review the updated report?');
+	generationAccepts('formal', input, 'Please review the updated report.');
+	generationAccepts('formal', 'Look over the updated report.', 'Review the updated report.');
+});
+
+test('generationIssue protects actors and passive erasure across rewrite modes', () => {
+	generationRejects(
+		'clearer',
+		'lost_actor',
+		'She reviewed the report carefully.',
+		'The report was reviewed carefully.',
+	);
+	generationRejects(
+		'friendlier',
+		'lost_actor',
+		'They will send the update tomorrow.',
+		'The update will be sent tomorrow.',
+	);
+	generationRejects(
+		'shorter',
+		'lost_actor',
+		'I sent the file to Ana today.',
+		'The file was sent to Ana today.',
+	);
+	generationRejects(
+		'clearer',
+		'lost_actor',
+		'We will review the application.',
+		'I will review the application.',
+	);
+	generationRejects(
+		'shorter',
+		'lost_actor',
+		'Ana reviewed the report carefully.',
+		'The report was reviewed carefully.',
+	);
+	generationAccepts(
+		'shorter',
+		'I just wanted to let you know that I sent the file yesterday.',
+		'I sent the file yesterday.',
+	);
+	generationAccepts(
+		'clearer',
+		'Ana reviewed the report carefully.',
+		'The report was reviewed by Ana carefully.',
+	);
+	generationRejects(
+		'friendlier',
+		'lost_actor',
+		'She reviewed the report carefully.',
+		'Ana reviewed the report carefully.',
+	);
+	generationAccepts(
+		'shorter',
+		'I would like to ask if you could please send the draft.',
+		'Please send the draft.',
+	);
+	generationAccepts(
+		'formal',
+		'Can you tell me about the filing process?',
+		'Could you provide information on the filing process?',
+	);
+	generationAccepts(
+		'clearer',
+		'The delivery will be arranged by me.',
+		'I will arrange the delivery.',
+	);
+	generationAccepts('clearer', 'We’ve received the invoice.', 'We have received the invoice.');
+	generationRejects(
+		'clearer',
+		'lost_actor',
+		'I sent the file to Ana today.',
+		'We sent my copy to Ana today.',
+	);
+});
+
+test('generationIssue protects scope and qualifiers across rewrite modes', () => {
+	generationRejects(
+		'shorter',
+		'lost_scope',
+		'Please send only the final report today.',
+		'Please send the final report today.',
+	);
+	generationRejects(
+		'friendlier',
+		'added_scope',
+		'Could you send the report today?',
+		'Could you send all the reports today?',
+	);
+	generationRejects(
+		'clearer',
+		'lost_scope',
+		'Please attach at least two copies of the report.',
+		'Please attach two copies of the report.',
+	);
+	generationRejects(
+		'formal',
+		'added_scope',
+		'Send at most five files today.',
+		'Send at least five files today.',
+	);
+	generationRejects(
+		'shorter',
+		'lost_scope',
+		'The repair costs more than 200 dollars.',
+		'The repair costs 200 dollars.',
+	);
+	generationRejects(
+		'clearer',
+		'lost_scope',
+		'Not all of the files are ready.',
+		'None of the files are ready.',
+	);
+	generationAccepts(
+		'friendlier',
+		'Send all the files today.',
+		'Could you please send every file today?',
+	);
+	generationAccepts(
+		'clearer',
+		'Please attach at least 2 copies of the report.',
+		'Please attach 2 or more copies of the report.',
+	);
+	generationAccepts(
+		'friendlier',
+		'Send about 5 copies today.',
+		'Could you please send around 5 copies today?',
+	);
+	generationAccepts('clearer', 'Not all of the files are ready.', 'Not every file is ready.');
+	generationAccepts(
+		'clearer',
+		'The repair costs more than 200 dollars.',
+		'The repair costs over 200 dollars.',
+	);
+	generationAccepts(
+		'clearer',
+		'Please ask about the report today.',
+		'Please request information on the report today.',
+	);
+});
+
+test('generationIssue protects obligation, certainty and event timing', () => {
+	generationRejects(
+		'formal',
+		'changed_obligation',
+		'You should review the updated report today.',
+		'Review the updated report today.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_obligation',
+		'We might send the file tomorrow.',
+		'We will send the file tomorrow.',
+	);
+	generationRejects(
+		'shorter',
+		'changed_obligation',
+		'You must submit the form today.',
+		'You should submit the form today.',
+	);
+	generationRejects(
+		'friendlier',
+		'changed_obligation',
+		'You should check the attachment today.',
+		'You must check the attachment today.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_obligation',
+		'I will send the report tomorrow.',
+		'I might send the report tomorrow.',
+	);
+	generationAccepts(
+		'friendlier',
+		'Can you send the report today?',
+		'Could you please send the report today?',
+	);
+	generationAccepts('friendlier', 'May I send the report today?', 'Could I send the report today?');
+	generationRejects(
+		'clearer',
+		'changed_obligation',
+		'Must you submit the form today?',
+		'Should you submit the form today?',
+	);
+	generationAccepts(
+		'clearer',
+		'You should check the file today.',
+		'You ought to check the file today.',
+	);
+	generationAccepts(
+		'formal',
+		'You must submit the form today.',
+		'You have to submit the form today.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_obligation',
+		'You should review the updated report today.',
+		'Please review the updated report today.',
+	);
+	generationRejects(
+		'formal',
+		'changed_obligation',
+		'You should quickly review the updated report today.',
+		'Quickly review the updated report today.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_obligation',
+		'We will probably send the file tomorrow.',
+		'We will send the file tomorrow.',
+	);
+	generationRejects(
+		'shorter',
+		'changed_timing',
+		'Please review the report before the meeting tomorrow.',
+		'Please review the report tomorrow.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_timing',
+		'Send the file after the meeting tomorrow.',
+		'Send the file before the meeting tomorrow.',
+	);
+	generationRejects(
+		'clearer',
+		'changed_timing',
+		'Notify the team after all the checks finish.',
+		'Notify the team before all the checks finish.',
+	);
+	generationRejects(
+		'formal',
+		'changed_timing',
+		'We will call you after the delivery arrives.',
+		'We will call you before the delivery arrives.',
+	);
+	generationAccepts(
+		'clearer',
+		'Please send the file before the meeting tomorrow.',
+		'Please send the file prior to the meeting tomorrow.',
+	);
+	generationAccepts(
+		'formal',
+		'We will send the file after you check it carefully.',
+		'We will send the file once you check it carefully.',
+	);
+});
+
+test('generationIssue protects request force in both directions', () => {
+	generationAccepts(
+		'formal',
+		'I’d like you to look over the invoice before we pay.',
+		'I would like you to review the invoice before we pay.',
+	);
+	generationRejects(
+		'formal',
+		'lost_request',
+		'I’d like you to look over the invoice before we pay.',
+		'Review the invoice before we pay.',
+	);
+	generationRejects(
+		'clearer',
+		'lost_request',
+		'Could you send the report today?',
+		'I need you to send the report today.',
+	);
+	generationRejects(
+		'friendlier',
+		'lost_request',
+		'Could you please review the updated report?',
+		'Review the updated report.',
+	);
+	generationRejects(
+		'shorter',
+		'lost_request',
+		'It would be appreciated if you sent the report today.',
+		'Send the report today.',
+	);
+	generationAccepts(
+		'friendlier',
+		'Send the report today.',
+		'Could you please send the report today?',
+	);
+	generationAccepts('shorter', 'Could you send the report today?', 'Please send the report today.');
+});
+
+test('generationIssue rejects added promises, assumptions and certainty', () => {
+	generationRejects(
+		'clearer',
+		'added_claim',
+		'The report is ready for you today.',
+		'I promise the report is ready for you today.',
+	);
+	generationRejects(
+		'formal',
+		'added_claim',
+		'Send the file to Ana today.',
+		'I will send the file to Ana today.',
+	);
+	generationRejects(
+		'shorter',
+		'added_claim',
+		'The meeting starts at nine tomorrow.',
+		'I assume the meeting starts at nine tomorrow.',
+	);
+	generationRejects(
+		'friendlier',
+		'changed_obligation',
+		'The venue is booked for Friday.',
+		'The venue is definitely booked for Friday.',
+	);
+	generationRejects(
+		'clearer',
+		'added_claim',
+		'I will send the report tomorrow.',
+		'I promise to send the report tomorrow.',
+	);
+});
+
+test('generationIssue rejects copula insertion into caption-like fragments only', () => {
+	generationRejects(
+		'grammar',
+		'caption_fragment',
+		'The button on my coat coming loose.',
+		'The button on my coat is coming loose.',
+	);
+	generationRejects(
+		'grammar',
+		'caption_fragment',
+		'This strap on the bag hanging off.',
+		'This strap on the bag is hanging off.',
+	);
+	generationRejects(
+		'grammar',
+		'caption_fragment',
+		'My shoe lace coming undone.',
+		'My shoe lace is coming undone.',
+	);
+	generationRejects(
+		'grammar',
+		'caption_fragment',
+		'The buttons on my coat coming loose.',
+		'The buttons on my coat are coming loose.',
+	);
+	generationRejects(
+		'protected',
+		'caption_fragment',
+		'The tag on box 12 coming loose.',
+		'The tag on box 12 is coming loose.',
+	);
+	generationAccepts(
+		'grammar',
+		'The buttons on my coat is coming loose.',
+		'The buttons on my coat are coming loose.',
+	);
+	generationAccepts(
+		'grammar',
+		'The button on my coat coming loose?',
+		'Is the button on my coat coming loose?',
+	);
+	generationAccepts(
+		'grammar',
+		'The button on my coat, coming loose.',
+		'The button on my coat, is coming loose.',
+	);
+	generationAccepts('grammar', 'She coming loose.', 'She is coming loose.');
+	generationAccepts(
+		'grammar',
+		'The button on my coat loose today.',
+		'The button on my coat is loose today.',
+	);
+	generationAccepts(
+		'grammar',
+		'The button on my coat coming loose.',
+		'The button on my coat is coming undone.',
+	);
+	generationAccepts(
+		'clearer',
+		'The button on my coat coming loose.',
+		'The button on my coat is coming loose.',
 	);
 });
