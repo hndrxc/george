@@ -16,14 +16,14 @@ import type { Candidate } from './types.ts';
 const quantities =
 	/\d|^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|\w+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)$/;
 
-type Signature = {
+export type Signature = {
 	plain: string;
 	masked: string;
 	tokens: string[];
 	size: number;
 	counts: Map<string, number>;
 };
-function signature(text: string): Signature {
+export function signature(text: string): Signature {
 	const words =
 		text
 			.normalize('NFKC')

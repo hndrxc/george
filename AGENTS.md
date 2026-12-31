@@ -1,6 +1,6 @@
 # George session handoff
 
-**Next: review M8.3c before M8.4.** The 45,000-pair checkpoint is complete on `george/m8.3c-corpus`. M8.3b is committed on `george/m8.3b-corpus` (`798dc33f49`), M8.3a on `george/m8.3a-corpus` (`c411c3422a`). No training split or custom model yet. After each milestone, update this line, the checklist, verified results, spend and outstanding risks. Use one branch per milestone and stop at each review checkpoint.
+**Next: review M8.4 before M9.** The offline `v2` training export is complete on `george/m8.4-export`. M8.3c is committed on `george/m8.3c-corpus` (`32a69f1817`), M8.3b on `george/m8.3b-corpus` (`798dc33f49`), M8.3a on `george/m8.3a-corpus` (`c411c3422a`). No custom model has been trained. After each milestone, update this line, the checklist, verified results, spend and outstanding risks. Use one branch per milestone and stop at each review checkpoint.
 
 George runs Harper immediately and one local Ollama model for grammar and rewrites on Windows (RTX 4060 Laptop, 8 GB). Chrome calls the local server on `127.0.0.1:4747`. See [README.md](README.md) for setup, benchmarks and pilot commands. Never send drafts, personal emails or benchmark examples to DeepInfra.
 
@@ -28,6 +28,10 @@ M8.3b review: automatic checks rejected 1,118 duplicates. Reviewers rejected 682
 
 M8.3c review: automatic checks rejected 1,872 duplicates; reviewers rejected 3,056 pairs for meaning changes. Sample and targeted checks led to 1,208 additional exclusions and replacements, including 810 repetitive courtesy-only rewrites and a precautionary sweep for changing responsibility into assistance. All 140 remaining audit flags exactly match the prior reviewed keeps. No new approvals triggered those checks. Reviews can still miss lost details, unnatural phrasing and repeated constructions. “Would you mind” opens 211 outputs overall. Group related examples before splitting; do not interpret the audit as a measured accuracy rate.
 
+- [x] M8.4: Exported 42,750 training and 2,250 validation conversations offline for $0. All 45,000 approved IDs occur once, with the runtime prompts, original approved text and source provenance. No overlap across 30,305 groups. Reversing source order reproduced every assignment. Verified both reviewers, file checksums, unchanged ledger, checkpoint, approved pairs and evaluation sources, TypeScript, Biome and 72 focused tests. `just` was unavailable.
+
+Use `corpus/exports/v2/`, not `v1`. The first version linked 13,801 rows through shared words across unrelated topics. Tighter matching reduced the largest group to 2,269 training rows. Groups can still join broad topics or miss paraphrases. Validation is not a substitute for the independent benchmarks. Train only on `messages`, with loss on assistant text. Check the model's chat template and system-role support before training.
+
 [Independent benchmark](packages/george-server/eval/independent-results.csv): strict `gemma4:e2b-it-qat` is the daily recommendation, not the server default (`qwen3.5:2b`). Gemma: 92.5% exact fixes, 4.2% false flags, 227 ms grammar and 160 ms rewrite medians under load, 1.5 GiB VRAM. `qwen3.5:4b-q8_0` had 29 useful rewrites and 3 meaning changes per 100 requests versus Gemma's 27 and 5.
 
 ## Resume safely
@@ -41,14 +45,14 @@ M8.3b has a separate $4 cap after attempt 2359. Recorded usage $3.736013084, unr
 M8.3c had a $12 cap after attempt 7593. Recorded usage $7.806563042 plus $0.003085824 reserved for one rewriter HTTP 500: $7.809648866 exposure, about $0.259 per 1,000 new approvals. This includes both paid samples, reviews, retries and replacements. Total M8.3a–c exposure $13.442763296 including all 68 unresolved reservations. Never release them without confirmation. `corpus sample` and `corpus build` are paid commands; the run is finished.
 
 DeepInfra Qwen3 235B Instruct 2507 cost $0.03613 of the $1 pilot cap, with no unresolved charges. All DeepSeek pilot work cost $0.27333 of a separate $1 cap, with no unresolved charges: $0.00845 reasoning off, $0.07893 low, $0.04957 grading and $0.13638 reviewer testing. `generate` and `grade` spend money, as do the untracked scripts in `pilot/run/review/`. The pilot stops at 500 pairs. Estimates are not authorization: confirm scope and a spending cap before paid work. Recheck [teacher pricing](https://deepinfra.com/Qwen/Qwen3-235B-A22B-Instruct-2507/api).
-M8.4 is offline. Initial cloud training estimate: $5–$25, excluding coding-assistant usage and electricity; no training spend authorized.
+`node --experimental-strip-types packages/george-server/pilot/index.ts corpus export` regenerates the expected split offline and verifies the existing version without overwriting it. Back up `train.jsonl`, `validation.jsonl` and `manifest.json` with the ledger. The export is ignored by Git. Initial cloud training estimate: $5–$25, excluding coding-assistant usage and electricity; no training spend authorized.
 
 ## Roadmap (M8 counts are cumulative)
 
 - [x] M8.3a — Scaled storage, deduplication and independent review. Reached 5,000 and inspected samples including chat, fragments, technical text, contractions, protected facts and valid dialect variants.
 - [x] M8.3b — Reached 15,000. Checked category balance, duplicates, false corrections, meaning changes and cost per approved pair.
 - [x] M8.3c — Reached 45,000: 18,000 clean, 9,000 grammar, 5,000 wrong-word, 9,000 tone (2,250 per mode) and 4,000 protected.
-- [ ] M8.4 — Export versioned conversational JSONL with provenance. Group similar examples before splitting training and validation; keep independent benchmarks untouched.
+- [x] M8.4 — Exported versioned conversational JSONL with provenance. Grouped similar examples before splitting training and validation; kept independent benchmarks untouched.
 - [ ] M9 — Start small with LoRA or QLoRA on Gemma E2B, then Qwen 3.5 2B. Train each for both tasks. Try local hardware before renting a GPU.
 - [ ] M10 — Blind-test against stock models. Targets: <2% false flags, >95% exact fixes, >90% useful rewrites where improvement is possible, zero meaning changes in safety tests, median grammar <500 ms, rewrite <1 s, VRAM <4 GB. Keep the stock winner if neither improves on it.
 - [ ] M11 — Windows installer, model setup, updates, startup recovery and Chrome onboarding. Verify signed-in Gmail, Outlook, Slack, Discord and Google Docs, including undo and changed-sentence-only checks.

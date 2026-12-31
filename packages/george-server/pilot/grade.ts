@@ -193,47 +193,63 @@ export function decide(task: Task, a: Fields & { pair?: number; note?: string })
 	return a.output === 'awkward' || a.change === 'trivial' ? 'style' : 'approve';
 }
 
+function parseCheck(entry: unknown, structuredMeaning: boolean): Check | null {
+	if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null;
+	const { note, input, output, change } = entry as Record<string, unknown>;
+	let meaning: unknown = 'meaning' in entry ? entry.meaning : undefined;
+	if (structuredMeaning) {
+		if (!meaning || typeof meaning !== 'object') return null;
+		const review = meaning as Record<string, unknown>;
+		meaning = 'same';
+		for (const key of dimensions) {
+			const mark = review[key];
+			if (typeof mark !== 'string' || !marks.includes(mark)) return null;
+			if (mark !== 'same') meaning = 'changed';
+		}
+	}
+	if (
+		typeof note !== 'string' ||
+		typeof input !== 'string' ||
+		!fields.input.includes(input) ||
+		typeof output !== 'string' ||
+		!fields.output.includes(output) ||
+		typeof meaning !== 'string' ||
+		!fields.meaning.includes(meaning) ||
+		typeof change !== 'string' ||
+		!fields.change.includes(change)
+	)
+		return null;
+	return { input, output, meaning, change, note };
+}
+
+export function approvedCheck(task: Task, raw: string): boolean {
+	const check = parseCheck(JSON.parse(raw), false);
+	return (
+		check !== null &&
+		check.meaning === 'same' &&
+		check.change === 'clear' &&
+		decide(task, check) === 'approve'
+	);
+}
+
 function parseChecks(parsed: unknown, count: number, rewrite: boolean): Check[] | null {
 	if (parsed === null || typeof parsed !== 'object' || !('checks' in parsed)) return null;
 	const list: unknown = parsed.checks;
 	if (!Array.isArray(list) || list.length !== count) return null;
 	const byPair = new Map<number, Check>();
 	for (const entry of list) {
-		if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null;
-		const pair: unknown = 'pair' in entry ? entry.pair : undefined;
-		const note: unknown = 'note' in entry ? entry.note : undefined;
-		const input: unknown = 'input' in entry ? entry.input : undefined;
-		const output: unknown = 'output' in entry ? entry.output : undefined;
-		let meaning: unknown = 'meaning' in entry ? entry.meaning : undefined;
-		if (rewrite) {
-			if (!meaning || typeof meaning !== 'object') return null;
-			const review = meaning as Record<string, unknown>;
-			meaning = 'same';
-			for (const key of dimensions) {
-				const mark = review[key];
-				if (typeof mark !== 'string' || !marks.includes(mark)) return null;
-				if (mark !== 'same') meaning = 'changed';
-			}
-		}
-		const change: unknown = 'change' in entry ? entry.change : undefined;
+		const pair: unknown = entry?.pair;
 		if (
 			typeof pair !== 'number' ||
 			!Number.isInteger(pair) ||
 			pair < 1 ||
 			pair > count ||
-			byPair.has(pair) ||
-			typeof note !== 'string' ||
-			typeof input !== 'string' ||
-			!fields.input.includes(input) ||
-			typeof output !== 'string' ||
-			!fields.output.includes(output) ||
-			typeof meaning !== 'string' ||
-			!fields.meaning.includes(meaning) ||
-			typeof change !== 'string' ||
-			!fields.change.includes(change)
+			byPair.has(pair)
 		)
 			return null;
-		byPair.set(pair, { input, output, meaning, change, note });
+		const check = parseCheck(entry, rewrite);
+		if (!check) return null;
+		byPair.set(pair, check);
 	}
 	const checks: Check[] = [];
 	for (let pair = 1; pair <= count; pair++) {

@@ -1,4 +1,4 @@
-import { chatCompletion } from './chat.ts';
+import { type ChatMessage, chatCompletion } from './chat.ts';
 import { rewritePayload } from './rewritePayload.ts';
 import { type RewriteSafetyOutcome, rewriteSafetyFailure } from './rewriteSafety.ts';
 
@@ -34,6 +34,13 @@ const prompts: Record<RewriteTone, string> = {
 	clearer: `Rewrite TEXT more clearly, with simple direct wording and straightforward structure. ${preservation}`,
 };
 
+export function rewriteMessages(tone: RewriteTone, text: string): ChatMessage[] {
+	return [
+		{ role: 'system', content: prompts[tone] },
+		{ role: 'user', content: JSON.stringify({ TEXT: text }) },
+	];
+}
+
 export function createRewriter(
 	model: string,
 	onOutcome?: (outcome: RewriteOutcome) => void,
@@ -41,10 +48,7 @@ export function createRewriter(
 	return async ({ text, tone, attempt }) => {
 		const raw = await chatCompletion(
 			model,
-			[
-				{ role: 'system', content: prompts[tone] },
-				{ role: 'user', content: JSON.stringify({ TEXT: text }) },
-			],
+			rewriteMessages(tone, text),
 			attempt === 0
 				? {}
 				: { temperature: Math.min(0.7, 0.3 + (attempt - 1) * 0.05), seed: attempt },

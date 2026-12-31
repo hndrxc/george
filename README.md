@@ -91,4 +91,14 @@ Run `node --experimental-strip-types pilot/index.ts corpus status` offline to re
 - `corpus sample` spends from that same limit. It generates up to five batches per task and reviews them. Inspect the results before using `corpus build` to continue. At this stage, clean examples and rewrites use DeepSeek without reasoning, corrections use low reasoning. Resume with `build`, never `scale`.
 - To remove bad approvals from the current checkpoint, put a JSON object mapping each approved ID to its rejection reason in `corpus/exclusions.json` for 5,000 or `corpus/exclusions-<target>.json` for later checkpoints, then run `corpus exclude` offline. Run `corpus build` to fill the gaps.
 
+### Offline training export
+
+From `packages/george-server`, run `node --experimental-strip-types pilot/index.ts corpus export` after the 45,000-pair checkpoint. No API key, model, or network access is needed. The command reads the ledger, checks both approvals and the generation source, and rejects duplicates or overlap with the evaluation sets. It does not train a model.
+
+Use `pilot/run/corpus/exports/v2/`, which contains `train.jsonl`, `validation.jsonl` and `manifest.json`. The earlier `v1` split grouped unrelated topics together. Back up this ignored directory with the ledger. A rerun verifies the same version without overwriting it. If a file is damaged, restore it from backup. Keep a new version for changes to the corpus, prompts or split.
+
+- Each line contains `messages` in system, user, assistant order. Train on `messages` only. Proofreading uses George's strict prompt with empty `PREVIOUS`; rewrites use their runtime tone prompt. The assistant response is the approved text, unchanged for clean examples.
+- `id`, `task`, `group`, `version` and `provenance` are metadata, not model input. Provenance records the source, teacher, reasoning setting and, when available, ledger attempt, style and batch seed. The manifest lists both reviewers, per-task counts and SHA-256 checksums.
+- The validation target is 5% by task. Before splitting, the exporter links similar inputs and outputs across tasks, including masked names and numbers, shared content words and phrases. Connected groups stay together, including indirect matches. This limits lexical leakage but cannot identify every paraphrase. Independent benchmarks remain separate.
+
 George is a fork of [Harper](https://github.com/Automattic/harper). See the [repository license](LICENSE) and [extension license](packages/chrome-plugin/LICENSE).

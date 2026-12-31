@@ -1,4 +1,4 @@
-import { chatCompletion } from './chat.ts';
+import { type ChatMessage, chatCompletion } from './chat.ts';
 import { wordDiff } from './diff.ts';
 import { isSafeCorrection } from './filters.ts';
 import type { Check, Edit } from './types.ts';
@@ -21,16 +21,20 @@ function changesOwner(text: string, { start, end, replacement }: Edit): boolean 
 	return original !== null && original[0].toLowerCase() !== changed[0].toLowerCase();
 }
 
+export function checkerMessages(prompt: string, before: string, text: string): ChatMessage[] {
+	return [
+		{ role: 'system', content: prompt },
+		{ role: 'user', content: JSON.stringify({ PREVIOUS: before, SENTENCE: text }) },
+	];
+}
+
 async function correct(
 	model: string,
 	prompt: string,
 	before: string,
 	text: string,
 ): Promise<string | null> {
-	return chatCompletion(model, [
-		{ role: 'system', content: prompt },
-		{ role: 'user', content: JSON.stringify({ PREVIOUS: before, SENTENCE: text }) },
-	]);
+	return chatCompletion(model, checkerMessages(prompt, before, text));
 }
 
 export function createChecker(
