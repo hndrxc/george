@@ -9,13 +9,15 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { createDeduplicator } from './duplicates.ts';
+import { gradeRows, reviewers } from './grade.ts';
 import { parseReview, type Verdict } from './review.ts';
-import { type Attempt, type Batch, exposure, requestBatch, teacher } from './teacher.ts';
+import { type Attempt, type Batch, exposure, requestBatch, type Teacher } from './teacher.ts';
 import { type Candidate, type Pair, quotas, type Row, type Task } from './types.ts';
 import { validate } from './validate.ts';
 
 type State = {
 	teacher: string;
+	reasoning?: Teacher['reasoning'];
 	attempts: Attempt[];
 	rows: Row[];
 	reviews: Record<string, Verdict>;
@@ -63,31 +65,47 @@ function jsonLines(rows: Row[]) {
 	return rows.map((row) => `${JSON.stringify(row)}\n`).join('');
 }
 
-function summary(state: State) {
+function summary(state: State, teacher: Teacher, dir: string) {
 	const verdicts: Record<string, number> = {};
 	for (const verdict of Object.values(state.reviews))
 		verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;
 	const billed = state.attempts.flatMap((attempt) => (attempt.usage ? [attempt.usage] : []));
+	const gradesFile = join(dir, 'grades.json');
+	let gradingUSD: number | undefined;
+	if (existsSync(gradesFile)) {
+		const grades: Parameters<typeof gradeRows>[1] = JSON.parse(readFileSync(gradesFile, 'utf8'));
+		gradingUSD =
+			(exposure(grades.glm?.attempts ?? [], reviewers.glm) +
+				exposure(grades.qwen4?.attempts ?? [], reviewers.qwen4)) /
+			1e9;
+	}
 	return {
-		teacher,
+		teacher: teacher.model,
+		reasoning: teacher.reasoning,
 		attempts: state.attempts.length,
 		unconfirmed: state.attempts.length - billed.length,
 		promptTokens: billed.reduce((sum, row) => sum + row.input, 0),
 		completionTokens: billed.reduce((sum, row) => sum + row.output, 0),
 		usageUSD: billed.reduce((sum, row) => sum + row.costNano, 0) / 1e9,
-		exposureUSD: exposure(state.attempts) / 1e9,
+		exposureUSD: exposure(state.attempts, teacher) / 1e9,
 		rejected: state.rejected,
 		pending: state.rows.length - Object.keys(state.reviews).length,
 		verdicts,
 		remaining: remaining(state),
+		...(gradingUSD === undefined ? {} : { gradingUSD }),
 	};
 }
 
-function verifyState(state: State) {
-	if (state.teacher !== teacher || !Array.isArray(state.attempts) || !Array.isArray(state.rows)) {
+function verifyState(state: State, teacher: Teacher) {
+	if (
+		state.teacher !== teacher.model ||
+		state.reasoning !== teacher.reasoning ||
+		!Array.isArray(state.attempts) ||
+		!Array.isArray(state.rows)
+	) {
 		throw new Error('Invalid pilot ledger.');
 	}
-	exposure(state.attempts);
+	exposure(state.attempts, teacher);
 	const duplicate = createDeduplicator();
 	const reviewed: Row[] = [];
 	const requested = { ...quotas };
@@ -118,6 +136,7 @@ function verifyState(state: State) {
 
 async function generate(
 	state: State,
+	teacher: Teacher,
 	save: () => void,
 	key: string,
 	duplicate: (candidate: Candidate) => string | null,
@@ -130,7 +149,7 @@ async function generate(
 			i += group.length;
 			const outcomes = await Promise.allSettled(
 				group.map(async (batch) => {
-					const items = await requestBatch(batch, state.attempts, save, key);
+					const items = await requestBatch(batch, state.attempts, teacher, save, key);
 					for (const item of items) {
 						const reason = validate(batch.task, item);
 						const candidate = reason ? null : identify(batch.task, item as Pair);
@@ -146,10 +165,11 @@ async function generate(
 	}
 }
 
-export async function runPilot(dir: string, action: string, key?: string) {
-	if (!['status', 'generate', 'review'].includes(action))
-		throw new Error('Choose status, generate or review.');
+export async function runPilot(dir: string, action: string, teacher: Teacher, key?: string) {
+	if (!['status', 'generate', 'grade', 'review'].includes(action))
+		throw new Error('Choose status, generate, grade or review.');
 	const file = join(dir, 'state.json');
+	const gradesFile = join(dir, 'grades.json');
 	const lock = join(dir, 'lock');
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
@@ -162,16 +182,20 @@ export async function runPilot(dir: string, action: string, key?: string) {
 		) {
 			throw new Error('Missing pilot ledger. Refusing to reset spending.');
 		}
+		if (existsSync(`${gradesFile}.tmp`) && !existsSync(gradesFile)) {
+			throw new Error('Missing grading ledger. Refusing to reset spending.');
+		}
 		const state: State = existsSync(file)
 			? JSON.parse(readFileSync(file, 'utf8'))
 			: {
-					teacher,
+					teacher: teacher.model,
+					reasoning: teacher.reasoning,
 					attempts: [],
 					rows: [],
 					reviews: {},
 					rejected: {},
 				};
-		const duplicate = verifyState(state);
+		const duplicate = verifyState(state, teacher);
 		const save = () => writeAtomic(file, JSON.stringify(state));
 		if (action === 'review') {
 			const pending = state.rows.filter(({ id }) => !state.reviews[id]);
@@ -185,9 +209,24 @@ export async function runPilot(dir: string, action: string, key?: string) {
 		}
 		save();
 		try {
-			if (action === 'generate' && nextBatches(state).length) {
+			if (action === 'grade') {
+				const pending = state.rows.filter(({ id }) => !state.reviews[id]);
+				if (pending.length) {
+					if (!key?.trim()) throw new Error('Set DEEPINFRA_API_KEY before grading.');
+					const grades: Parameters<typeof gradeRows>[1] = existsSync(gradesFile)
+						? JSON.parse(readFileSync(gradesFile, 'utf8'))
+						: {};
+					const verdicts = await gradeRows(
+						pending,
+						grades,
+						() => writeAtomic(gradesFile, JSON.stringify(grades)),
+						key,
+					);
+					writeAtomic(join(dir, 'verdicts.json'), JSON.stringify(verdicts));
+				}
+			} else if (action === 'generate' && nextBatches(state).length) {
 				if (!key?.trim()) throw new Error('Set DEEPINFRA_API_KEY before generation.');
-				await generate(state, save, key, duplicate);
+				await generate(state, teacher, save, key, duplicate);
 			}
 		} finally {
 			writeAtomic(
@@ -198,9 +237,12 @@ export async function runPilot(dir: string, action: string, key?: string) {
 				join(dir, 'approved.jsonl'),
 				jsonLines(state.rows.filter(({ id }) => state.reviews[id] === 'approve')),
 			);
-			writeAtomic(join(dir, 'summary.json'), `${JSON.stringify(summary(state), null, 2)}\n`);
+			writeAtomic(
+				join(dir, 'summary.json'),
+				`${JSON.stringify(summary(state, teacher, dir), null, 2)}\n`,
+			);
 		}
-		return summary(state);
+		return summary(state, teacher, dir);
 	} finally {
 		unlinkSync(lock);
 	}

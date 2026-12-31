@@ -1,3 +1,41 @@
+# George session handoff
+
+**Next: M8.3a.** M8.2 is complete on `george/m8-pilot` (`da029fb66e`). No custom model has been trained. After each milestone, update this line, the checklist, verified results, spend and outstanding risks. Use one branch per milestone and stop at each review checkpoint.
+
+George runs Harper immediately and one local Ollama model for grammar and rewrites on Windows (RTX 4060 Laptop, 8 GB). Chrome calls the local server on `127.0.0.1:4747`. See [README.md](README.md) for setup, benchmarks and pilot commands. Never send drafts, personal emails or benchmark examples to DeepInfra.
+
+## Completed and measured
+
+- [x] M0–M5: Chrome, server, local grammar, benchmarks, settings, startup and branding. Writing tools include explanations, Fix All and four rewrite modes. Only Replace applies a rewrite.
+- [x] M6–M7.6: Expanded evaluation, nine-model comparison, rewrite safeguards and optimized stock prompts. Signed-in app testing remains open.
+- [x] M8.0–M8.2: Resumable generation, spending controls, validation, deduplication and independent AI review. Of 1,176 candidates, 486 failed automatic checks, 190 failed review and 500 passed. Formatting, TypeScript and 31 focused tests passed.
+
+- [x] Teacher comparison before M8.3a: `pilot/index.ts <action> [qwen|deepseek-none|deepseek-low]`, one ledger and cap per teacher. GLM-5.3-Flash graded all 1,689 pairs blind. Yield (approved per candidate, weighted to the pilot mix): Qwen 49%, DeepSeek V4.1 Flash 1214 85% with reasoning off and 88% on low. Rejected in review: 129 of 690, 25 of 500 and 5 of 499. Biome, TypeScript and 33 pilot tests passed.
+
+- [x] Stricter review and tone prompts: `pilot/index.ts grade <teacher>` has GLM-5.3-Flash then Qwen4-35B-A3B fill a checklist, and code decides the verdict. It rejected all 68 planted mistakes and 6 of 48 known-good pairs. New `formal`, `friendlier` and `shorter` prompts. `friendlier` review approval rose from 4 of 27 to 23 of 29, `formal` from 12 of 28 to 16 of 17. `run/deepseek-low/` holds 499 approved pairs (one `friendlier` slot open), with no near-duplicates against Qwen's 500 when checked before the 55 replacements. Biome, TypeScript and 39 pilot tests passed.
+
+Open before scaling: use `deepseek-low`. Only 26% of requested `friendlier` pairs survive, partly because two 12-pair batches hit the 8,192-token output cap, so use smaller batches. The 500 `deepseek-none` pairs remain ungraded by the new gate. Quotas, caps and the single-file ledger still assume 500 pairs.
+
+[Independent benchmark](packages/george-server/eval/independent-results.csv): strict `gemma4:e2b-it-qat` is the daily recommendation, not the server default (`qwen3.5:2b`). Gemma: 92.5% exact fixes, 4.2% false flags, 227 ms grammar and 160 ms rewrite medians under load, 1.5 GiB VRAM. `qwen3.5:4b-q8_0` had 29 useful rewrites and 3 meaning changes per 100 requests versus Gemma's 27 and 5.
+
+## Resume safely
+
+From the repo root, run `node --experimental-strip-types packages/george-server/pilot/index.ts status` offline. Preserve the ignored `packages/george-server/pilot/run/` directory: `state.json` is the spending and review ledger, `summary.json` reports costs, `approved.jsonl` holds accepted pairs. If absent, recover the original ledger before resuming. Never reset it to bypass a cap.
+
+DeepInfra Qwen3 235B Instruct 2507 cost $0.03613 of the $1 pilot cap, with no unresolved charges. All DeepSeek pilot work cost $0.27333 of a separate $1 cap, with no unresolved charges: $0.00845 reasoning off, $0.07893 low, $0.04957 grading and $0.13638 reviewer testing. `generate` and `grade` spend money, as do the untracked scripts in `pilot/run/review/`. The pilot stops at 500 pairs. Estimates are not authorization: confirm scope and a spending cap before paid work. Recheck [teacher pricing](https://deepinfra.com/Qwen/Qwen3-235B-A22B-Instruct-2507/api).
+Projected additional cost for 45,000 pairs in the M8.3c mix: about $6.30 generation and $3.50 grading at pilot rates, plus $5–$25 for initial cloud training. Total estimate $15–$35, excluding coding-assistant usage and electricity.
+
+## Roadmap (M8 counts are cumulative)
+
+- [ ] M8.3a — Scale storage, deduplication and independent review before raising the quota. Reach 5,000, then inspect a sample. Include chat, fragments, technical text, contractions, protected facts and valid dialect variants. Avoid repetitive scheduling templates and unnecessary edits.
+- [ ] M8.3b — Reach 15,000. Check category balance, duplicates, false corrections, meaning changes and cost per approved pair before continuing.
+- [ ] M8.3c — Reach 45,000. Proposed mix: 18,000 clean, 9,000 grammar, 5,000 wrong-word, 9,000 tone and 4,000 difficult or protected cases.
+- [ ] M8.4 — Export versioned conversational JSONL with provenance. Group similar examples before splitting training and validation; keep independent benchmarks untouched.
+- [ ] M9 — Start small with LoRA or QLoRA on Gemma E2B, then Qwen 3.5 2B. Train each for both tasks. Try local hardware before renting a GPU.
+- [ ] M10 — Blind-test against stock models. Targets: <2% false flags, >95% exact fixes, >90% useful rewrites where improvement is possible, zero meaning changes in safety tests, median grammar <500 ms, rewrite <1 s, VRAM <4 GB. Keep the stock winner if neither improves on it.
+- [ ] M11 — Windows installer, model setup, updates, startup recovery and Chrome onboarding. Verify signed-in Gmail, Outlook, Slack, Discord and Google Docs, including undo and changed-sentence-only checks.
+- [ ] M12 — Local-only personalization: dismissed suggestions, terminology, site preferences and optional “Sound like me” rewrites.
+
 # Harper Docs Map for Agents
 
 This repository’s documentation is plain Markdown in the top-level `docs` folder. The website turns it into pages.

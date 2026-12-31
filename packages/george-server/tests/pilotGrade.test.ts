@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import { decide, gradeRows, reviewers } from '../pilot/grade.ts';
+import { runPilot } from '../pilot/pipeline.ts';
+import { type Attempt, reserveNano, teachers } from '../pilot/teacher.ts';
+import type { Row, Task } from '../pilot/types.ts';
+
+type Asked = { pair: number; input: string; output: string };
+type Entry = {
+	pair: number;
+	input: string;
+	output: string;
+	meaning: string;
+	change: string;
+	note: string;
+};
+
+const tasks: Task[] = [
+	'clean',
+	'grammar',
+	'protected',
+	'wrongWord',
+	'formal',
+	'friendlier',
+	'shorter',
+	'clearer',
+];
+const corrections: Task[] = ['grammar', 'protected', 'wrongWord'];
+
+function row(id: string, task: Task, input: string, output: string): Row {
+	return { id, task, input, output };
+}
+
+function good(task: Task): Omit<Entry, 'pair' | 'note'> {
+	return {
+		input: corrections.includes(task) ? 'error' : 'correct',
+		output: 'correct',
+		meaning: 'same',
+		change: 'clear',
+	};
+}
+
+function entry(
+	pair: number,
+	task: Task,
+	fields: Partial<Omit<Entry, 'pair' | 'note'>> = {},
+): Entry {
+	return { pair, ...good(task), ...fields, note: 'checked' };
+}
+
+function directory(t: TestContext) {
+	const dir = mkdtempSync(join(tmpdir(), 'george-grade-'));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+function install(t: TestContext, handler: (model: string, rows: Asked[], call: number) => Entry[]) {
+	const bodies: string[] = [];
+	const calls = new Map<string, number>();
+	const provider = t.mock.method(
+		globalThis,
+		'fetch',
+		async (...[, init]: Parameters<typeof fetch>) => {
+			const text = String(init?.body);
+			bodies.push(text);
+			const request: { model: string; messages: { role: string; content: string }[] } =
+				JSON.parse(text);
+			const content = request.messages[1].content;
+			const rows: Asked[] = [];
+			for (const match of content.matchAll(
+				/^(\d+)\. (?:TEXT|INPUT): ([^\n]*)(?:\n {3}OUTPUT: ([^\n]*))?$/gm,
+			))
+				rows.push({
+					pair: Number(match[1]),
+					input: match[2],
+					output: match[3] ?? match[2],
+				});
+			const call = calls.get(request.model) ?? 0;
+			calls.set(request.model, call + 1);
+			return Response.json({
+				model: request.model,
+				usage: { prompt_tokens: 100, completion_tokens: 20 },
+				choices: [
+					{
+						finish_reason: 'stop',
+						message: { content: JSON.stringify({ checks: handler(request.model, rows, call) }) },
+					},
+				],
+			});
+		},
+	);
+	return { provider, bodies };
+}
+
+test('decide follows the strict mapping', () => {
+	const base = { input: 'correct', output: 'correct', meaning: 'same', change: 'clear' };
+	assert.equal(decide('grammar', { ...base, input: 'correct' }), 'incorrect');
+	assert.equal(decide('grammar', { ...base, input: 'optional' }), 'ambiguous');
+	assert.equal(decide('formal', { ...base, meaning: 'changed' }), 'meaning');
+	assert.equal(decide('formal', { ...base, change: 'trivial' }), 'style');
+	assert.equal(decide('formal', { ...base, input: 'optional' }), 'approve');
+	assert.equal(decide('formal', { ...base, input: 'error' }), 'style');
+	assert.equal(decide('clean', { ...base, input: 'error' }), 'incorrect');
+	for (const task of tasks) assert.equal(decide(task, good(task)), 'approve', task);
+});
+
+test('qwen4 only receives glm-approved rows and a second run sends nothing', async (t) => {
+	const approved = row(
+		'approved',
+		'grammar',
+		'She go to school every day.',
+		'She goes to school every day.',
+	);
+	const rejected = row(
+		'rejected',
+		'grammar',
+		'He goes to work every day.',
+		'He go to work every day.',
+	);
+	const rows = [approved, rejected];
+	const { provider, bodies } = install(t, (model, asked) =>
+		asked.map((item) =>
+			entry(
+				item.pair,
+				'grammar',
+				model === reviewers.glm.model && item.input === rejected.input ? { input: 'correct' } : {},
+			),
+		),
+	);
+	const grades: Parameters<typeof gradeRows>[1] = {};
+	const verdicts = await gradeRows(rows, grades, () => {}, 'dummy');
+	assert.deepEqual(verdicts, { approved: 'approve', rejected: 'incorrect' });
+	const qwenBodies = bodies.filter((body) => body.includes(reviewers.qwen4.model));
+	assert.equal(qwenBodies.length, 1);
+	assert(qwenBodies[0].includes(approved.input));
+	assert(!qwenBodies[0].includes(rejected.input));
+	const calls = provider.mock.callCount();
+	assert.deepEqual(await gradeRows(rows, grades, () => {}, 'dummy'), verdicts);
+	assert.equal(provider.mock.callCount(), calls);
+});
+
+for (const kind of ['incomplete', 'duplicated'] as const) {
+	test(`a ${kind} pair list is retried, not accepted`, async (t) => {
+		const rows = [
+			row('one', 'grammar', 'She go to school.', 'She goes to school.'),
+			row('two', 'grammar', 'He go to work.', 'He goes to work.'),
+		];
+		const { bodies } = install(t, (model, asked, call) => {
+			if (model === reviewers.glm.model && call === 0)
+				return kind === 'incomplete'
+					? [entry(1, 'grammar')]
+					: [entry(1, 'grammar'), entry(1, 'grammar')];
+			return asked.map((item) => entry(item.pair, 'grammar'));
+		});
+		const grades: Parameters<typeof gradeRows>[1] = {};
+		assert.deepEqual(await gradeRows(rows, grades, () => {}, 'dummy'), {
+			one: 'approve',
+			two: 'approve',
+		});
+		assert.equal(bodies.filter((body) => body.includes(reviewers.glm.model)).length, 2);
+		assert.equal(grades.glm?.attempts.length, 2);
+		assert(grades.glm?.attempts[0].error);
+		assert(!grades.glm?.attempts[1].error);
+	});
+}
+
+test('a request is not sent when it could cross the reviewer cap', async (t) => {
+	const provider = t.mock.method(globalThis, 'fetch');
+	const reserve = reserveNano(reviewers.glm);
+	const grades: Parameters<typeof gradeRows>[1] = {
+		glm: {
+			attempts: Array.from(
+				{ length: Math.floor(reviewers.glm.budgetNano / reserve) },
+				(): Attempt => ({ task: 'grammar', count: 1 }),
+			),
+			checks: {},
+		},
+		qwen4: { attempts: [], checks: {} },
+	};
+	await assert.rejects(
+		gradeRows([row('one', 'grammar', 'She go.', 'She goes.')], grades, () => {}, 'dummy'),
+		/spending limit/,
+	);
+	assert.equal(provider.mock.callCount(), 0);
+});
+
+test('grade writes verdicts without applying them, then review applies them', async (t) => {
+	const dir = directory(t);
+	const input = 'The yellow sailboat drifted across the bay at sunset.';
+	const id = createHash('sha256')
+		.update(JSON.stringify(['clean', input, input]))
+		.digest('hex')
+		.slice(0, 20);
+	writeFileSync(
+		join(dir, 'state.json'),
+		JSON.stringify({
+			teacher: teachers.qwen.model,
+			attempts: [{ task: 'clean', count: 1, usage: { input: 100, output: 20, costNano: 20000 } }],
+			rows: [{ id, task: 'clean', input, output: input }],
+			reviews: {},
+			rejected: {},
+		}),
+	);
+	install(t, (_model, asked) => asked.map((item) => entry(item.pair, 'clean')));
+	const before = await runPilot(dir, 'status', teachers.qwen);
+	assert(!('gradingUSD' in before));
+	const graded = await runPilot(dir, 'grade', teachers.qwen, 'dummy');
+	assert.equal(Object.keys(graded).at(-1), 'gradingUSD');
+	assert.deepEqual(JSON.parse(readFileSync(join(dir, 'verdicts.json'), 'utf8')), {
+		[id]: 'approve',
+	});
+	const state: { reviews: Record<string, string> } = JSON.parse(
+		readFileSync(join(dir, 'state.json'), 'utf8'),
+	);
+	assert.deepEqual(state.reviews, {});
+	const grades: Parameters<typeof gradeRows>[1] = JSON.parse(
+		readFileSync(join(dir, 'grades.json'), 'utf8'),
+	);
+	assert(grades.glm?.checks[id]);
+	assert(grades.qwen4?.checks[id]);
+	const reviewed = await runPilot(dir, 'review', teachers.qwen);
+	assert.equal(reviewed.pending, 0);
+	assert.equal(reviewed.verdicts.approve, 1);
+});
