@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createDiversityIndex } from './diversity.ts';
 import { createDeduplicator } from './duplicates.ts';
-import { decide, requestChecks } from './grade.ts';
+import { decide, requestChecks, reviewBatches } from './grade.ts';
 import {
 	type Billing,
 	billing,
@@ -12,6 +12,7 @@ import {
 	models,
 	type Role,
 	recordChecks,
+	scaleLedger,
 	transaction,
 } from './ledger.ts';
 import { identify, writeAtomic } from './pipeline.ts';
@@ -67,8 +68,12 @@ function remaining(db: DatabaseSync, target: number) {
 	return left;
 }
 
-function nextBatches(db: DatabaseSync, target: number) {
-	const batches: Record<'teacher' | 'rewriter', Batch[]> = { teacher: [], rewriter: [] };
+function nextBatches(db: DatabaseSync, target: number, sample: boolean) {
+	const batches: Record<'teacher' | 'rewriter' | 'clean', (Batch & { slots: number })[]> = {
+		teacher: [],
+		rewriter: [],
+		clean: [],
+	};
 	const left = remaining(db, target);
 	const seeds = db.prepare(`SELECT style, max(seed + count) AS next FROM attempts
 		WHERE task = ? AND seed IS NOT NULL GROUP BY style`);
@@ -77,7 +82,13 @@ function nextBatches(db: DatabaseSync, target: number) {
 		WHERE p.task = ? AND p.verdict = 'approve' GROUP BY a.style`);
 	for (const task of tasks) {
 		if (!left[task]) continue;
-		const { role, size } = generation[task];
+		const role = target === totalWeight && task === 'clean' ? 'clean' : generation[task].role;
+		const size =
+			target === totalWeight && role === 'teacher'
+				? task === 'protected'
+					? 6
+					: 8
+				: generation[task].size;
 		const slots = new Map<Style, { weight: number; count: number; next: number }>();
 		for (const style of styles[task]) {
 			const slot = slots.get(style);
@@ -93,13 +104,15 @@ function nextBatches(db: DatabaseSync, target: number) {
 			if (slot) slot.count = Number(row.n);
 		}
 		const choices = [...slots.entries()];
-		for (let n = left[task]; n > 0; n -= size) {
+		const limit = sample ? 5 * size : Math.ceil(mix[task] / 6);
+		for (let n = Math.min(left[task], limit); n > 0; n -= size) {
 			const [style, slot] = choices.reduce((a, b) =>
 				a[1].count * b[1].weight <= b[1].count * a[1].weight ? a : b,
 			);
-			const count = Math.min(n, size);
-			slot.count += count;
-			batches[role].push({ task, count, style, seed: slot.next });
+			const capacity = Math.min(n, size);
+			const count = role === 'rewriter' && left[task] < size ? size : capacity;
+			slot.count += capacity;
+			batches[role].push({ task, count, slots: capacity, style, seed: slot.next });
 			slot.next += count;
 		}
 	}
@@ -154,12 +167,19 @@ function candidates(db: DatabaseSync, trackOpenings = false) {
 	function add(task: Task, item: unknown, source: string, attempt: number | null) {
 		const reason =
 			validate(task, item, true) ?? (attempt === null ? null : generationIssue(task, item as Pair));
-		if (reason) return reject.run(reason);
+		if (reason) {
+			reject.run(reason);
+			return false;
+		}
 		const row = identify(task, item as Pair);
 		const match = openings?.issue(row) ?? duplicate(row);
-		if (match) return reject.run(match);
+		if (match) {
+			reject.run(match);
+			return false;
+		}
 		insert.run(row.id, task, row.input, row.output, source, attempt);
 		openings?.add(row);
+		return true;
 	}
 	return { add, release: (row: Row) => openings?.remove(row) };
 }
@@ -226,6 +246,7 @@ async function build(
 	key: string,
 	budget: Billing,
 	pool: ReturnType<typeof candidates>,
+	sample: boolean,
 	log?: (line: string) => void,
 ) {
 	const { target } = budget;
@@ -255,13 +276,9 @@ async function build(
 	let last = -1;
 	for (;;) {
 		for (const role of ['glm', 'qwen4'] as const) {
-			const batches: Row[][] = [];
-			for (const item of pending.iterate(Number(role === 'qwen4'))) {
-				const row = item as unknown as Row;
-				const batch = batches.at(-1);
-				if (!batch || batch.length === 8 || batch[0].task !== row.task) batches.push([row]);
-				else batch.push(row);
-			}
+			const batches = reviewBatches(
+				pending.iterate(Number(role === 'qwen4')) as unknown as Iterable<Row>,
+			);
 			await dispatch(role, batches, async (rows) => {
 				const checks = await requestChecks(role, rows, budget.account(role), key);
 				recordChecks(db, role, rows, checks, pool.release);
@@ -271,18 +288,22 @@ async function build(
 			db.prepare("SELECT count(*) AS n FROM pairs WHERE verdict = 'approve'").get()?.n,
 		);
 		log?.(`${approved}/${target} approved`);
-		if (approved === target) return;
+		if (approved === target || (sample && last !== -1)) return;
 		stalls = approved === last ? stalls + 1 : 0;
 		if (stalls === 5) throw new Error('No new approvals in five rounds. Inspect rejections.');
 		last = approved;
-		const batches = nextBatches(db, target);
-		for (const role of ['teacher', 'rewriter'] as const) {
+		const batches = nextBatches(db, target, sample);
+		for (const role of ['clean', 'teacher', 'rewriter'] as const) {
 			await dispatch(role, batches[role], async (batch) => {
 				const account = budget.account(role, batch);
 				const items = await requestBatch(batch, account, models[role], key);
 				transaction(db, () => {
-					for (const item of items)
-						pool.add(batch.task, item, `deepseek-${models[role].reasoning}`, account.id);
+					let slots = batch.slots;
+					for (const item of items) {
+						if (pool.add(batch.task, item, `deepseek-${models[role].reasoning}`, account.id)) {
+							if (--slots === 0) break;
+						}
+					}
 				});
 			});
 		}
@@ -315,14 +336,38 @@ export function auditCorpus(root: string) {
 	}
 }
 
+function reviewedExclusions(db: DatabaseSync, file: string) {
+	const review = JSON.parse(readFileSync(file, 'utf8'));
+	if (!review || typeof review !== 'object' || Array.isArray(review))
+		throw new Error('Expected a review keyed by approved pair ID.');
+	const exclusions = new Map<string, string>();
+	const rows = db.prepare("SELECT id, task, input, output FROM pairs WHERE verdict = 'approve'");
+	for (const item of rows.iterate()) {
+		const row = item as unknown as Row;
+		if (!generationIssue(row.task, row)) continue;
+		const entry = review[row.id];
+		if (
+			!entry ||
+			!['keep', 'exclude'].includes(entry.decision) ||
+			typeof entry.reason !== 'string' ||
+			!entry.reason.trim()
+		)
+			throw new Error(`Missing or invalid review for ${row.id}.`);
+		if (entry.decision === 'exclude') exclusions.set(row.id, entry.reason);
+		delete review[row.id];
+	}
+	if (Object.keys(review).length) throw new Error('Review contains an unflagged or stale pair.');
+	return exclusions;
+}
+
 export async function runCorpus(
 	root: string,
 	action: string,
 	key?: string,
 	log?: (line: string) => void,
 ) {
-	if (!['init', 'expand', 'build', 'status', 'exclude'].includes(action))
-		throw new Error('Choose corpus init, expand, build, status or exclude.');
+	if (!['init', 'expand', 'scale', 'sample', 'build', 'status', 'exclude'].includes(action))
+		throw new Error('Choose corpus init, expand, scale, sample, build, status or exclude.');
 	const dir = join(root, 'corpus');
 	const file = join(dir, 'ledger.sqlite');
 	const lock = join(dir, 'lock');
@@ -347,12 +392,18 @@ export async function runCorpus(
 					}
 				});
 			let budget = billing(db);
-			const pool = candidates(db, action === 'build');
+			const paid = action === 'build' || action === 'sample';
+			const pool = candidates(db, paid);
 			const left = remaining(db, budget.target);
-			if (action === 'expand') {
+			if (action === 'expand' || action === 'scale') {
 				if (Object.values(left).some(Boolean))
 					throw new Error('Complete the current quotas before expanding.');
-				expandLedger(db);
+				if (action === 'expand') expandLedger(db);
+				else {
+					if (budget.target !== 15000)
+						throw new Error('Scale requires the 15,000-pair checkpoint.');
+					scaleLedger(db, reviewedExclusions(db, join(dir, 'review-15000.json')));
+				}
 				budget = billing(db);
 			}
 			if (action === 'exclude') {
@@ -372,10 +423,12 @@ export async function runCorpus(
 					}
 				});
 			}
-			if (action === 'build') {
+			if (paid) {
+				if (action === 'sample' && budget.target !== totalWeight)
+					throw new Error('Sample requires the 45,000-pair stage.');
 				if (!key?.trim()) throw new Error('Set DEEPINFRA_API_KEY before building.');
 				try {
-					await build(db, key, budget, pool, log);
+					await build(db, key, budget, pool, action === 'sample', log);
 				} catch (error) {
 					snapshot(db, dir, budget);
 					throw error;

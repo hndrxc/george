@@ -371,46 +371,58 @@ const styledForms = [
 	'negative question checking a named detail',
 ] as const;
 const friendlierForms = [
-	'modal question with could or can and the base verb, naming the object',
-	'modal question with would and the base verb, naming the object',
-	'gerund question after an auxiliary asking about willingness, naming the object',
-	'indirect request with a wondering phrase and a modal verb',
-	'statement-order request with please before a softer verb such as share, send or check',
-	'short imperative with please at the end, keeping the same verb',
-	'object-first request with please placed before the verb phrase',
-	'statement of need with please and the action, keeping the same speaker',
-	'question asking if the recipient is able to carry out the named action',
-	'joint-action question with we where the topic implies shared work',
-	'appreciation statement with a gerund object, used sparingly',
-	'gentle problem statement with a milder verb and a softened request for news of the item',
-	'problem statement in neutral wording without blame, naming the item and needed action',
-	'feedback statement naming a strength and a milder needed change with please',
-	'feedback statement with a gentler adjective, keeping the same actor and negation',
-	'question kept as a question with a softer verb phrase and please',
-	'polite check asking whether a named detail is ready or correct',
-	'request softened by a softer synonymous verb phrase such as pass along or look into',
-	'statement reporting a problem with a suggestion for the named item',
-	'brief request with please and a concrete verb, object named at the end',
+	'open with the affected item, then soften the request using could you',
+	'begin with the reason in both messages; use would you in the second clause',
+	'open with the setting, then use please and rephrase the whole request',
+	'turn a direct request for help into a specific request using I would appreciate your help',
+	'put a short detail first, then use could you please and a more considerate verb',
+	'state the problem first, then soften a blunt request with would you',
+	'a request in question form; rephrase the action and end with please',
+	'a first-person account of a problem followed by a request using could you',
+	'mention the recipient’s item first, then request a specific action using please',
+	'start with a shared goal and soften the request using would you please',
+	'begin with a concrete location phrase, then use would you and a considerate phrase',
+	'start with a time or condition already in the input; soften the request with could you',
+	'ask someone to help with an action using please and a gentle verb phrase',
+	'put a constraint first and request help using I would appreciate',
+	'a short question seeking a detail; use could you tell me in the output',
+	'a polite question requesting a decision using would you and an action verb',
 ] as const;
 const formalForms = [
-	'direct request to review a named item',
-	'status update naming what is complete and what remains',
-	'request for information about a named item',
-	'confirmation of a received item or completed action',
-	'polite request to correct a named detail',
-	'brief statement of a problem and the action requested',
-	'subject-first statement with a full verb form, naming the actor and action',
-	'object-first statement naming the item before the formal verb',
-	'request to confirm receipt of a named item',
-	'request with please before a formal verb such as confirm, provide or advise',
-	'kindly request with the base verb and the named object, used sparingly',
-	'statement that a named detail remains unchanged or still applies',
-	'request for a decision about named options in the topic',
-	'confirmation that a named action has been completed',
-	'statement acknowledging a problem and naming the next action',
-	'request to check a named figure or detail against its source',
-	'full-form instruction using must only where obligation is implied by the topic',
-	'formal question asking for confirmation of a named detail',
+	'look into a specific problem → investigate it',
+	'go over a document or detail → review it',
+	'let someone know → inform the same person',
+	'bring up an issue → raise that issue',
+	'try to find out → attempt to determine',
+	'get in touch with → contact',
+	'sort out a problem → resolve it',
+	'put off an action → postpone the same action',
+	'go ahead with → proceed with',
+	'give someone a hand with → assist the same person with',
+	'send back an item → return it',
+	'make sure that → ensure that',
+	'get hold of a needed item → obtain it',
+	'point out a detail → highlight it',
+	'deal with an issue → address it',
+	'ask for something → request it',
+	'get something ready → prepare it',
+	'find out what caused a problem → determine its cause',
+	'work out the amount → calculate it',
+	'get rid of an unwanted item → remove it',
+] as const;
+const clearerForms = [
+	'one ordinary passive sentence with an explicit by-agent → active voice with the same actor',
+	'replace a wordy verb phrase with a precise action verb',
+	'turn a single abstract noun phrase into a verb with the same explicit subject',
+	'move a long interrupting clause out from between subject and verb',
+	'replace an unambiguous pronoun with its noun already in the sentence',
+	'put an existing cause before its effect without changing either',
+	'simplify a long relative clause while retaining all its details',
+	'take an action buried in the middle of a sentence and make it the main verb',
+	'replace a roundabout way of describing a fault with a direct description',
+	'make the existing steps easier to follow by putting them in chronological order',
+	'clarify a condition by placing it beside the action it already governs',
+	'replace an indirect question with a direct question about exactly the same detail',
 ] as const;
 const fragmentForms = [
 	'short confirmation fragment naming the item',
@@ -441,13 +453,13 @@ const styleInstructions: Record<Style, string> = {
 
 const styledToneInstructions: Partial<Record<Task, string>> = {
 	formal:
-		'Task formal: write the output first as a direct professional message, then make the input a grammatical conversational version of it. The output uses full forms with no contractions, slang or exclamation mark; the input may use contractions after pronouns or with not. Upgrade a conversational phrase such as look over to review. Keep the subject explicit: never turn I or we into an anonymous passive or a question into an order. Keep every fact, actor, object, detail, condition, deadline, name and number exactly the same in both messages, with the same perspective, certainty, modal force, negations and qualifications such as only, still or not yet, and add no greeting or closing.',
+		'Task formal: BOTH messages must be free of contractions. For each example use the professional phrase on the RIGHT of the arrow in output, then use its conversational multiword equivalent on the LEFT in input, inflected naturally. Never paste a placeholder like it or someone instead of the actual object. Keep the rest of the message unchanged. Choose a different everyday multiword expression if the one suggested is unsuitable. Use varied subjects and tenses. No extra formality wrappers or I confirm. Expanding contractions, adding please or changing only one word is NOT a valid example.',
 	shorter:
-		'Task shorter: write the output first as a short natural message, then make the input by saying the same thing wordily, using a natural roundabout expression or longer prepositional phrase. Never repeat words or clauses as padding, and avoid stutters and slow preambles. The output removes several redundant words and nothing else. Keep every fact, actor, object, detail, condition, deadline, name and number exactly the same in both messages, with the same perspective, certainty, modal force, negations and qualifications such as only, still or not yet, keep both sides grammatical, and add nothing to either side.',
+		'Task shorter: write the output first as a short natural message, then make the input by saying the same thing wordily, using a natural roundabout expression or longer prepositional phrase. Never repeat words or clauses as padding, use the act of or carry out the, or invent a stilted preamble. The output removes several redundant words and nothing else. Keep every fact, actor, object, detail, condition, deadline, name and number exactly the same in both messages, with the same perspective, certainty, modal force, negations and qualifications such as only, still or not yet, keep both sides grammatical, and add nothing to either side.',
 	clearer:
-		'Task clearer: write the output first in simple direct subject, verb and object wording, then make the input sound like a plausible first draft with awkward clause order or a buried verb. Avoid artificial chains of nouns or passive verbs. The input stays grammatical, with no errors, added facts or explanations, and the output only simplifies the clause structure. Keep every fact, actor, object, detail, condition, deadline, name and number exactly the same in both messages, with the same perspective, certainty, modal force, negations and qualifications such as only, still or not yet, and add no greeting, closing or reason.',
+		'Task clearer: write a direct output, then derive a grammatical, idiomatic but less clear input using the suggested technique. BOTH must follow ordinary English word order. Never front the object, scramble words, use a hanging topic, pad with the act of or carry out the, or start with The followed by a gerund. Do not turn a statement into a request, infer who acted, or invent a cause. Prefer natural, slightly bureaucratic prose with one clear issue that the rewrite resolves.',
 	friendlier:
-		'Task friendlier: write the output first as a warm version of the message, then make the input blunt but not rude by removing the warmth only. Rephrase the main verb phrase, not just courtesy words. Vary the warm construction across examples: a modal question, an indirect request, please with a softer verb, a statement of need, a polite check, or gentler statement wording for a problem or feedback, using any one courteous opening at most once in the batch; a problem or feedback statement stays a statement, and a question stays a question. Keep every fact, actor, object, detail, condition, deadline, name and number exactly the same in both messages, with the same perspective, sentiment, certainty, modal force, negations and qualifications such as only, still or not yet, and add no if or unless clause, greeting, thanks for something not yet done, promise, reason or new claim.',
+		'Task friendlier: write a warm, considerate request. Use could you, would you, appreciate or please AFTER a concrete opening detail, not as the first words. Derive the input as the same request in direct, blunt wording. Make TWO changes: the courtesy frame AND a warmer verb phrase, such as tell me → let me know, send → pass along, explain → walk me through, fix → put right, show → give a demonstration of, reply → get back to me, return → bring back. Pick a natural equivalent for the exact action. If removing the courtesy words leaves the same wording as the input, redo that pair. Write a single sentence with a natural introductory detail ending in a comma and so. Keep that entire introduction, punctuation and connective identical on both sides. Never change doing the job to helping with it. Do not hedge a fact, weaken an obligation, add a reason, condition or task, or thank anyone for an unfinished action.',
 };
 
 const expandedConfusedKinds = [
@@ -695,11 +707,13 @@ export function messages(
 				? friendlierForms
 				: task === 'formal'
 					? formalForms
-					: style === 'fragment' && task === 'clean'
-						? fragmentForms
-						: task === 'grammar' || task === 'protected' || task === 'wrongWord'
-							? simpleForms
-							: styledForms;
+					: task === 'clearer'
+						? clearerForms
+						: style === 'fragment' && task === 'clean'
+							? fragmentForms
+							: task === 'grammar' || task === 'protected' || task === 'wrongWord'
+								? simpleForms
+								: styledForms;
 		const origin = batch > 0 ? batch - 1 : 0;
 		const categoryOffset = seedHash([seed, 17]) % categories.length;
 		const formOffset = seedHash([seed, 401, 101]) % formsPool.length;

@@ -15,7 +15,7 @@ try {
 				: await runCorpus(
 						dir,
 						command,
-						command === 'build' ? process.env.DEEPINFRA_API_KEY : undefined,
+						command === 'build' || command === 'sample' ? process.env.DEEPINFRA_API_KEY : undefined,
 						console.log,
 					);
 		console.log(JSON.stringify(summary));

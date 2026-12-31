@@ -17,6 +17,18 @@ function row(task: Task, input: string, output: string): Candidate {
 	return { task, input, output };
 }
 
+test('friendlier rewrites keep responsibility for doing the work', () => {
+	const index = createDiversityIndex();
+	const output = 'Would you please lend a hand with packing the boxes?';
+	assert.equal(index.issue(row('friendlier', 'Pack the boxes.', output)), 'added_assistance');
+	assert.equal(index.issue(row('friendlier', 'Help pack the boxes.', output)), null);
+	assert.equal(index.issue(row('friendlier', 'Pack the boxes with us.', output)), null);
+	assert.equal(
+		index.issue(row('friendlier', 'Pack the boxes.', 'Could you box up the items, please?')),
+		null,
+	);
+});
+
 function distinctInput(seed: number): string {
 	return `${letters(seed)}brave cedar dwells beyond quiet harbor`;
 }
@@ -212,4 +224,110 @@ test('reports overall and per-task totals, limits and top openings', () => {
 	assert.equal(report.tasks.clean?.input.total, 5);
 	assert.equal(report.tasks.clean?.input.top[0]?.count, 3);
 	assert.equal(report.tasks.grammar?.input.top[0]?.count, 1);
+});
+
+test('rejects friendlier rows whose only change is a courtesy wrapper', () => {
+	const index = createDiversityIndex();
+	const before = index.report();
+	const pairs: [string, string][] = [
+		['Send the report to Ana.', 'Please send the report to Ana.'],
+		['Review the draft.', 'Would you please review the draft?'],
+		['Close the door.', 'Could you kindly close the door?'],
+		['Kindly confirm receipt.', 'Confirm receipt.'],
+		['Before the meeting, send the agenda.', 'Before the meeting, please send the agenda.'],
+		['When you have time, review the notes.', 'When you have time, could you review the notes?'],
+		['Please lock the door!', 'Lock the door?'],
+		['SEND THE FILE NOW.', 'Would you send the file now?'],
+		['Please kindly water the plants.', 'Water the plants.'],
+	];
+	for (const [input, output] of pairs) {
+		assert.equal(index.issue(row('friendlier', input, output)), 'courtesy_template');
+	}
+	assert.deepEqual(index.report(), before);
+});
+
+test('allows friendlier action rephrases and courtesy-only pairs for other tasks', () => {
+	const index = createDiversityIndex();
+	assert.equal(
+		index.issue(
+			row('friendlier', 'Send the report now.', 'Please send the report when you have a moment.'),
+		),
+		null,
+	);
+	assert.equal(
+		index.issue(
+			row('friendlier', 'Review the document.', 'Could you take a look at the document?'),
+		),
+		null,
+	);
+	assert.equal(
+		index.issue(row('friendlier', 'Open the window.', 'Would you mind opening the window?')),
+		null,
+	);
+	for (const task of ['formal', 'clearer', 'clean'] as Task[]) {
+		assert.equal(index.issue(row(task, 'Send the report.', 'Please send the report.')), null);
+		assert.equal(
+			index.issue(
+				row(
+					task,
+					'Before the meeting, send the agenda.',
+					'Before the meeting, could you please send the agenda?',
+				),
+			),
+			null,
+		);
+	}
+});
+
+test('rejects shorter and clearer rows with nominalization padding in the input', () => {
+	const index = createDiversityIndex();
+	const before = index.report();
+	const inputs = [
+		'I will carry out the rinsing of my swimming cap after practice.',
+		'She performed the rinsing of her swimming cap after practice.',
+		'The act of rinsing my cap took a minute.',
+		'He undertook the rinsing of the cap carefully.',
+		'They did a rinsing of the cap before storing it.',
+		'She carries out the cleaning of the room each morning.',
+		'The reason for the delay is because the road was closed.',
+		'He explained the trick, and that is how the lock opens.',
+	];
+	for (const task of ['shorter', 'clearer'] as Task[]) {
+		for (const input of inputs) {
+			assert.equal(
+				index.issue(row(task, input, 'I will rinse my swimming cap after practice.')),
+				'padding_template',
+			);
+		}
+	}
+	assert.deepEqual(index.report(), before);
+});
+
+test('padding gate precedes opening limits and applies only to shorter and clearer', () => {
+	const index = createDiversityIndex();
+	const paddingInput = 'I will carry out the rinsing of my swimming cap after practice.';
+	for (let seed = 0; seed < 4; seed++)
+		index.add(row('shorter', paddingInput, distinctOutput(seed)));
+	assert.equal(
+		index.issue(row('shorter', paddingInput, 'I will rinse my swimming cap after practice.')),
+		'padding_template',
+	);
+	assert.equal(
+		index.issue(
+			row('shorter', 'I will rinse my swimming cap after practice.', 'Rinse my swimming cap.'),
+		),
+		null,
+	);
+	assert.equal(
+		index.issue(
+			row('clearer', 'I will rinse my swimming cap after practice.', 'Rinse my swimming cap.'),
+		),
+		null,
+	);
+	for (const task of ['clean', 'friendlier', 'formal'] as Task[]) {
+		assert.equal(
+			index.issue(row(task, paddingInput, 'I will rinse my swimming cap after practice.')),
+			null,
+		);
+	}
 });

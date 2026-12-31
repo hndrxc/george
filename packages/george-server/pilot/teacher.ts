@@ -149,6 +149,8 @@ export type RequestSpec = {
 	temperature: number;
 };
 
+export class MalformedBatchError extends Error {}
+
 export async function requestJson<T>(
 	teacher: Teacher,
 	batch: Batch,
@@ -158,7 +160,9 @@ export async function requestJson<T>(
 	key: string,
 	timeout = 90_000,
 ): Promise<T> {
-	for (let retry = 0; retry <= 2; retry++) {
+	const attempts = 3;
+	let malformed = 0;
+	for (let retry = 0; retry < attempts; retry++) {
 		if (retry) await delay(1000 * 2 ** (retry - 1));
 		const id = account.reserve(batch);
 		const spec = specFor(id);
@@ -238,7 +242,9 @@ export async function requestJson<T>(
 			return result;
 		}
 		account.settle(id, charged, error ?? 'incomplete batch');
+		malformed++;
 	}
+	if (malformed === attempts) throw new MalformedBatchError('Teacher retry limit reached.');
 	throw new Error('Teacher retry limit reached.');
 }
 

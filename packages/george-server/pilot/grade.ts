@@ -1,5 +1,12 @@
 import type { Verdict } from './review.ts';
-import { type Account, type Attempt, pilotAccount, requestJson, type Teacher } from './teacher.ts';
+import {
+	type Account,
+	type Attempt,
+	MalformedBatchError,
+	pilotAccount,
+	requestJson,
+	type Teacher,
+} from './teacher.ts';
 import type { Row, Task } from './types.ts';
 
 export const reviewers: Record<'glm' | 'qwen4', Teacher> = {
@@ -112,6 +119,63 @@ const rewriteFormat = reviewFormat({
 	},
 });
 
+function isRewrite(task: Task) {
+	return task === 'formal' || task === 'friendlier' || task === 'shorter' || task === 'clearer';
+}
+function pairText(task: Task, row: Row, index: number) {
+	return task === 'clean'
+		? `${index + 1}. TEXT: ${row.input}`
+		: `${index + 1}. INPUT: ${row.input}\n   OUTPUT: ${row.output}`;
+}
+function reviewMessages(task: Task, list: string) {
+	return [
+		{ role: 'system', content: system },
+		{
+			role: 'user',
+			content: `${guides[task]} "note" gives the deciding reason in at most 15 words.\n\n${list}`,
+		},
+	];
+}
+function promptBytes(task: Task, list: string) {
+	return Buffer.byteLength(
+		JSON.stringify([reviewMessages(task, list), isRewrite(task) ? rewriteFormat : responseFormat]),
+	);
+}
+function encodedBytes(text: string) {
+	return Buffer.byteLength(JSON.stringify(text)) - 2;
+}
+export function reviewBatches(rows: Iterable<Row>): Row[][] {
+	const limit = Math.min(reviewers.glm.maxInput, reviewers.qwen4.maxInput) - 512;
+	const baselines = new Map<Task, number>();
+	const baseline = (task: Task) => {
+		let bytes = baselines.get(task);
+		if (bytes === undefined) {
+			bytes = promptBytes(task, '');
+			baselines.set(task, bytes);
+		}
+		return bytes;
+	};
+	const batches: Row[][] = [];
+	let batch: Row[] = [];
+	let bytes = 0;
+	for (const row of rows) {
+		if (!batch.length) bytes = baseline(row.task);
+		let added = encodedBytes(pairText(row.task, row, batch.length)) + (batch.length ? 2 : 0);
+		if (
+			batch.length &&
+			(batch[0].task !== row.task || batch.length === 8 || bytes + added > limit)
+		) {
+			batches.push(batch);
+			batch = [];
+			bytes = baseline(row.task);
+			added = encodedBytes(pairText(row.task, row, 0));
+		}
+		bytes += added;
+		batch.push(row);
+	}
+	if (batch.length) batches.push(batch);
+	return batches;
+}
 export function decide(task: Task, a: Fields & { pair?: number; note?: string }): Verdict {
 	if (a.output === 'error') return 'incorrect';
 	if (task === 'clean')
@@ -187,34 +251,29 @@ export async function requestChecks(
 	key: string,
 ): Promise<Check[]> {
 	const task = rows[0].task;
-	const rewrite =
-		task === 'formal' || task === 'friendlier' || task === 'shorter' || task === 'clearer';
-	const list = rows
-		.map((row, index) =>
-			task === 'clean'
-				? `${index + 1}. TEXT: ${row.input}`
-				: `${index + 1}. INPUT: ${row.input}\n   OUTPUT: ${row.output}`,
-		)
-		.join('\n');
-	return requestJson(
-		reviewers[name],
-		{ task, count: rows.length },
-		account,
-		() => ({
-			messages: [
-				{ role: 'system', content: system },
-				{
-					role: 'user',
-					content: `${guides[task]} "note" gives the deciding reason in at most 15 words.\n\n${list}`,
-				},
-			],
-			response_format: rewrite ? rewriteFormat : responseFormat,
-			temperature: 0,
-		}),
-		(parsed) => parseChecks(parsed, rows.length, rewrite),
-		key,
-		240_000,
-	);
+	const rewrite = isRewrite(task);
+	const list = rows.map((row, index) => pairText(task, row, index)).join('\n');
+	try {
+		return await requestJson(
+			reviewers[name],
+			{ task, count: rows.length },
+			account,
+			() => ({
+				messages: reviewMessages(task, list),
+				response_format: rewrite ? rewriteFormat : responseFormat,
+				temperature: 0,
+			}),
+			(parsed) => parseChecks(parsed, rows.length, rewrite),
+			key,
+			240_000,
+		);
+	} catch (error) {
+		if (!(error instanceof MalformedBatchError) || rows.length < 2) throw error;
+		const middle = Math.floor(rows.length / 2);
+		const checks = await requestChecks(name, rows.slice(0, middle), account, key);
+		checks.push(...(await requestChecks(name, rows.slice(middle), account, key)));
+		return checks;
+	}
 }
 
 async function gradeReviewer(
@@ -231,17 +290,12 @@ async function gradeReviewer(
 		grades[name] = ledger;
 	}
 	const account = pilotAccount(teacher, ledger.attempts, save);
-	const queue: { task: Task; rows: Row[] }[] = [];
-	for (const task of Object.keys(guides) as Task[]) {
-		const taskRows = rows.filter((row) => row.task === task);
-		for (let i = 0; i < taskRows.length; i += 8)
-			queue.push({ task, rows: taskRows.slice(i, i + 8) });
-	}
+	const queue = reviewBatches(rows.sort((a, b) => a.task.localeCompare(b.task)));
 	for (let i = 0; i < queue.length; ) {
 		const group = queue.slice(i, i + 4);
 		i += group.length;
 		const outcomes = await Promise.allSettled(
-			group.map(async ({ rows: batchRows }) => {
+			group.map(async (batchRows) => {
 				const checks = await requestChecks(name, batchRows, account, key);
 				batchRows.forEach((row, index) => {
 					ledger.checks[row.id] = checks[index];

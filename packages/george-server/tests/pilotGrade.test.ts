@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { decide, gradeRows, reviewers } from '../pilot/grade.ts';
+import { decide, gradeRows, reviewBatches, reviewers } from '../pilot/grade.ts';
 import { runPilot } from '../pilot/pipeline.ts';
 import { type Attempt, reserveNano, teachers } from '../pilot/teacher.ts';
 import type { Row, Task } from '../pilot/types.ts';
@@ -58,7 +58,10 @@ function directory(t: TestContext) {
 	return dir;
 }
 
-function install(t: TestContext, handler: (model: string, rows: Asked[], call: number) => Entry[]) {
+function install(
+	t: TestContext,
+	handler: (model: string, rows: Asked[], call: number) => Entry[] | string,
+) {
 	const bodies: string[] = [];
 	const calls = new Map<string, number>();
 	const provider = t.mock.method(
@@ -81,13 +84,16 @@ function install(t: TestContext, handler: (model: string, rows: Asked[], call: n
 				});
 			const call = calls.get(request.model) ?? 0;
 			calls.set(request.model, call + 1);
+			const result = handler(request.model, rows, call);
 			return Response.json({
 				model: request.model,
 				usage: { prompt_tokens: 100, completion_tokens: 20 },
 				choices: [
 					{
 						finish_reason: 'stop',
-						message: { content: JSON.stringify({ checks: handler(request.model, rows, call) }) },
+						message: {
+							content: typeof result === 'string' ? result : JSON.stringify({ checks: result }),
+						},
 					},
 				],
 			});
@@ -208,6 +214,75 @@ for (const kind of ['incomplete', 'duplicated'] as const) {
 	});
 }
 
+test('exhausted malformed list responses are split into halves', async (t) => {
+	const rows = [
+		row('one', 'grammar', 'She go to school every day.', 'She goes to school every day.'),
+		row('two', 'grammar', 'He go to the office every day.', 'He goes to the office every day.'),
+		row('three', 'grammar', 'They go to the park every day.', 'They goes to the park every day.'),
+		row('four', 'grammar', 'We go to the market every day.', 'We goes to the market every day.'),
+	];
+	const glmAsked: Asked[][] = [];
+	const { bodies } = install(t, (model, asked) => {
+		if (model !== reviewers.glm.model)
+			return asked.map((item) =>
+				entry(item.pair, 'grammar', item.input === rows[2].input ? { input: 'optional' } : {}),
+			);
+		glmAsked.push(asked);
+		if (asked.length === rows.length) return '{"checks":[{"pair":1,"input":"correct",';
+		return asked.map((item) =>
+			entry(
+				item.pair,
+				'grammar',
+				item.input === rows[1].input || item.input === rows[3].input ? { input: 'correct' } : {},
+			),
+		);
+	});
+	const grades: Parameters<typeof gradeRows>[1] = {};
+	assert.deepEqual(await gradeRows(rows, grades, () => {}, 'dummy'), {
+		one: 'approve',
+		two: 'incorrect',
+		three: 'ambiguous',
+		four: 'incorrect',
+	});
+	assert.deepEqual(
+		glmAsked.map((asked) => asked.map((item) => item.pair)),
+		[
+			[1, 2, 3, 4],
+			[1, 2, 3, 4],
+			[1, 2, 3, 4],
+			[1, 2],
+			[1, 2],
+		],
+	);
+	assert.deepEqual(
+		glmAsked.slice(3).map((asked) => asked.map((item) => item.input)),
+		[
+			[rows[0].input, rows[1].input],
+			[rows[2].input, rows[3].input],
+		],
+	);
+	assert.deepEqual(
+		grades.glm?.attempts.map((attempt) => attempt.count),
+		[4, 4, 4, 2, 2],
+	);
+	assert.deepEqual(
+		grades.glm?.attempts.map((attempt) => Boolean(attempt.error)),
+		[true, true, true, false, false],
+	);
+	assert.deepEqual(
+		Object.keys(grades.glm?.checks ?? {}),
+		rows.map((item) => item.id),
+	);
+	assert.deepEqual(Object.keys(grades.qwen4?.checks ?? {}), ['one', 'three']);
+	assert.equal(bodies.filter((body) => body.includes(reviewers.glm.model)).length, 5);
+	const qwenBodies = bodies.filter((body) => body.includes(reviewers.qwen4.model));
+	assert.equal(qwenBodies.length, 1);
+	assert(qwenBodies[0].includes(rows[0].input));
+	assert(qwenBodies[0].includes(rows[2].input));
+	assert(!qwenBodies[0].includes(rows[1].input));
+	assert(!qwenBodies[0].includes(rows[3].input));
+});
+
 test('a request is not sent when it could cross the reviewer cap', async (t) => {
 	const provider = t.mock.method(globalThis, 'fetch');
 	const reserve = reserveNano(reviewers.glm);
@@ -226,6 +301,75 @@ test('a request is not sent when it could cross the reviewer cap', async (t) => 
 		/spending limit/,
 	);
 	assert.equal(provider.mock.callCount(), 0);
+});
+
+test('reviewBatches preserves order and only groups adjacent same-task rows', () => {
+	assert.deepEqual(reviewBatches([]), []);
+	const grammar = Array.from({ length: 10 }, (_, i) => row(`grammar${i}`, 'grammar', 'a', 'b'));
+	const clean = Array.from({ length: 2 }, (_, i) => row(`clean${i}`, 'clean', 'a', 'a'));
+	const later = Array.from({ length: 2 }, (_, i) => row(`later${i}`, 'grammar', 'a', 'b'));
+	const formal = Array.from({ length: 9 }, (_, i) => row(`formal${i}`, 'formal', 'a', 'b'));
+	const source = [...grammar, ...clean, ...later, ...formal];
+	function* queued(): Iterable<Row> {
+		yield* source;
+	}
+	const batches = reviewBatches(queued());
+	assert.deepEqual(
+		batches.map((batch) => batch.map((item) => item.id)),
+		[
+			grammar.slice(0, 8).map((item) => item.id),
+			grammar.slice(8).map((item) => item.id),
+			clean.map((item) => item.id),
+			later.map((item) => item.id),
+			formal.slice(0, 8).map((item) => item.id),
+			formal.slice(8).map((item) => item.id),
+		],
+	);
+	assert.deepEqual(batches.flat(), source);
+});
+
+test('reviewBatches splits long escaped pairs and isolates oversize rows', () => {
+	const escaped = '"\\a'.repeat(400);
+	const long = Array.from({ length: 4 }, (_, i) =>
+		row(`long${i}`, 'formal', `${i}${escaped}`, escaped),
+	);
+	const huge = row('huge', 'formal', 'a'.repeat(10000), 'b');
+	const tail = row('tail', 'formal', 'a', 'b');
+	const batches = reviewBatches([...long, huge, tail]);
+	assert.deepEqual(
+		batches.map((batch) => batch.length),
+		[1, 1, 1, 1, 1, 1],
+	);
+	assert.deepEqual(
+		batches.map((batch) => batch[0].id),
+		[...long.map((item) => item.id), 'huge', 'tail'],
+	);
+});
+
+test('long rewrite pairs are split within reviewer caps and retried when incomplete', async (t) => {
+	const pattern = '"\\a'.repeat(300);
+	const rows = Array.from({ length: 6 }, (_, i) =>
+		row(`long${i}`, 'formal', `${i} ${pattern}`, pattern),
+	);
+	const unchanged = { actors: 'same', facts: 'same', intent: 'same' };
+	const { bodies } = install(t, (model, _asked, call) => {
+		if (model === reviewers.glm.model && call === 0) return [];
+		return _asked.map(({ pair }) => entry(pair, 'formal', { meaning: unchanged }));
+	});
+	const grades: Parameters<typeof gradeRows>[1] = {};
+	assert.deepEqual(
+		await gradeRows(rows, grades, () => {}, 'dummy'),
+		Object.fromEntries(rows.map((item) => [item.id, 'approve'])),
+	);
+	assert(bodies.length > rows.length);
+	for (const body of bodies) {
+		const request = JSON.parse(body) as { messages: unknown; response_format: unknown };
+		const bytes =
+			Buffer.byteLength(JSON.stringify([request.messages, request.response_format])) + 512;
+		assert(bytes <= reviewers.glm.maxInput);
+		assert(bytes <= reviewers.qwen4.maxInput);
+	}
+	assert(grades.glm?.attempts.some((attempt) => attempt.error));
 });
 
 test('grade writes verdicts without applying them, then review applies them', async (t) => {
