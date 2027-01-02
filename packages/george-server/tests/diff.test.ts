@@ -141,3 +141,44 @@ test('the two-word minimum allows a shift, not a three-word rewrite', () => {
 	check('one two three', 'one bright day');
 	assert.equal(wordDiff('one two three', 'a bright day'), null);
 });
+
+test('small repairs to related words spend half the budget', () => {
+	check(
+		'The team have went over the numbers and they looks fine too me.',
+		'The team has gone over the numbers and they look fine to me.',
+	);
+	check(
+		'Their is three people who needs access to an shared folder.',
+		'There are three people who need access to a shared folder.',
+	);
+	check(
+		'The new laptops is more faster, and there battery last longer.',
+		'The new laptops are faster, and their battery lasts longer.',
+	);
+	check("He don't wants them.", "He doesn't want those.");
+});
+
+test('unrelated words, negation flips and capitals still spend the full budget', () => {
+	assert.equal(
+		wordDiff(
+			'The release affects weather we migrate tonight or tomorrow.',
+			'The release affects the weather we will migrate to tonight or tomorrow.',
+		),
+		null,
+	);
+	assert.equal(wordDiff('You can pay and can go.', "You can't pay and can't stay."), null);
+	assert.equal(
+		wordDiff(
+			'Please walk passed the reception desk to meeting room three.',
+			'Please walk past the reception desk to Meeting Room Three.',
+		),
+		null,
+	);
+	assert.equal(
+		wordDiff(
+			'Please send the report before lunch today.',
+			'Kindly share this document by noon today.',
+		),
+		null,
+	);
+});

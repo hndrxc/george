@@ -8,11 +8,14 @@ import type { Edit, Sentence } from '../src/types.ts';
 import bulletins from './bulletins.ts';
 import chat from './chat.ts';
 import community from './community.ts';
+import context from './context.ts';
+import corrupted from './corrupted.ts';
 import engineering from './engineering.ts';
 import everyday from './everyday.ts';
 import type { Example } from './example.ts';
 import independentRewrites from './independentRewrites.ts';
 import mail from './mail.ts';
+import messy from './messy.ts';
 import { correctionMetrics, latency } from './metrics.ts';
 import { modelsFor } from './models.ts';
 import publicMail from './publicMail.ts';
@@ -26,6 +29,7 @@ const { values } = parseArgs({
 	options: {
 		writing: { type: 'boolean' },
 		independent: { type: 'boolean' },
+		hard: { type: 'boolean' },
 		'grammar-only': { type: 'boolean' },
 		prompt: { type: 'string', default: 'stock' },
 		'rewrites-only': { type: 'boolean' },
@@ -42,6 +46,10 @@ const prompts = new Map([
 ]);
 assert(prompts.has(values.prompt), 'Choose --prompt stock|strict|minimal');
 assert(!(values.writing && values.independent), 'Choose --writing or --independent');
+assert(
+	!values.hard || !(values.writing || values.independent || values['rewrites-only']),
+	'Use --hard on its own',
+);
 assert(!(values['grammar-only'] && values['rewrites-only']), 'Choose only one task');
 assert(
 	!values['rewrites-only'] || values.prompt === 'stock',
@@ -59,13 +67,17 @@ function examples(groups: Record<string, Example[]>) {
 		entries.map((example, i) => ({ ...example, id: `${group}-${i + 1}` })),
 	);
 	const clean = cases.filter(({ expected }) => !expected).length;
-	assert(cases.length >= 50 && clean * 2 >= cases.length);
+	assert(cases.length >= 50 && (values.hard || clean * 2 >= cases.length));
 	assert.equal(new Set(cases.map(({ text }) => text)).size, cases.length, 'Duplicate input');
 	return cases;
 }
 
 const mixed = examples(
-	values.independent ? { workplace, engineering, everyday, community } : { mail, chat, technical },
+	values.hard
+		? { messy, context, corrupted }
+		: values.independent
+			? { workplace, engineering, everyday, community }
+			: { mail, chat, technical },
 );
 const heldOut = examples(
 	Object.fromEntries(
@@ -75,6 +87,8 @@ const heldOut = examples(
 		]),
 	),
 );
+
+const straight = (text: string) => (values.hard ? text.replaceAll('’', "'") : text);
 
 function apply(text: string, edits: Edit[]) {
 	let corrected = '';
@@ -132,7 +146,17 @@ async function compare(model: string) {
 
 	async function corrections(cases: (Sentence & Example)[]) {
 		const samples = [];
-		for (const example of cases) samples.push({ ...example, ...(await check(example)) });
+		for (const example of cases) {
+			const { corrected, ms } = await check(example);
+			samples.push({
+				id: example.id,
+				text: straight(example.text),
+				expected: example.expected && straight(example.expected),
+				accept: example.accept?.map(straight),
+				corrected: corrected && straight(corrected),
+				ms,
+			});
+		}
 		return correctionMetrics(samples);
 	}
 
@@ -182,6 +206,7 @@ async function compare(model: string) {
 			warmupMs: Math.round(warmup.ms),
 			prompt: values.prompt,
 			independent: Boolean(values.independent),
+			hard: Boolean(values.hard),
 			mixed: grammar ? await corrections(mixed) : undefined,
 			heldOut: grammar && expanded ? await corrections(heldOut) : undefined,
 			rewrites: tone

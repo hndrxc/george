@@ -13,6 +13,7 @@ export function correctionMetrics(
 	samples: readonly {
 		id: string;
 		expected?: string;
+		accept?: string[];
 		corrected: string | null;
 		text: string;
 		ms: number;
@@ -27,7 +28,7 @@ export function correctionMetrics(
 	const different: string[] = [];
 	const failed: string[] = [];
 	const times: number[] = [];
-	for (const { id, expected, corrected, text, ms } of samples) {
+	for (const { id, expected, accept, corrected, text, ms } of samples) {
 		if (!expected) clean++;
 		else errors++;
 		if (corrected === null) {
@@ -38,7 +39,7 @@ export function correctionMetrics(
 		if (!expected) {
 			validClean++;
 			if (corrected !== text) flagged.push(id);
-		} else if (corrected === expected) exact++;
+		} else if (corrected === expected || accept?.includes(corrected)) exact++;
 		else if (corrected === text) missed.push(id);
 		else different.push(id);
 	}

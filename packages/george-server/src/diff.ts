@@ -22,12 +22,27 @@ function tokenize(text: string, wordCost: number): Token[] {
 	return tokens;
 }
 
-function words(tokens: Token[], start: number, end: number): number {
-	let count = 0;
-	for (let i = start; i < end; i++) {
-		if (tokens[i].cost > 1) count++;
-	}
-	return count;
+const beForms = new Set(['am', 'is', 'are', 'was', 'were', 'be', 'been']);
+const negative = /(?:n't|not)$/;
+
+function related(left: string, right: string): boolean {
+	const a = left.toLowerCase();
+	const b = right.toLowerCase();
+	if (a === b || negative.test(a) !== negative.test(b)) return false;
+	if (beForms.has(a) && beForms.has(b)) return true;
+	const from = a.replaceAll("'", '');
+	const to = b.replaceAll("'", '');
+	const shorter = Math.min(from.length, to.length);
+	let shared = 0;
+	while (shared < shorter && from[shared] === to[shared]) shared++;
+	return shared * 2 >= shorter;
+}
+
+function changeCost(left: Token[], right: Token[]): number {
+	const from = left.filter(({ cost }) => cost > 1);
+	const to = right.filter(({ cost }) => cost > 1);
+	const relatedPairs = from.filter(({ key }, i) => to[i] && related(key, to[i].key)).length;
+	return Math.max(from.length, to.length) - relatedPairs / 2;
 }
 
 export function wordDiff(original: string, corrected: string): Edit[] | null {
@@ -36,13 +51,13 @@ export function wordDiff(original: string, corrected: string): Edit[] | null {
 	const wordCost = original.length + corrected.length + 1;
 	const a = tokenize(original, wordCost);
 	const b = tokenize(corrected, wordCost);
-	const budget = Math.max(2, Math.floor((3 * words(a, 0, a.length)) / 10));
+	const budget = Math.max(2, Math.floor((3 * a.filter(({ cost }) => cost > 1).length) / 10));
 	const edits: Edit[] = [];
 	let changes = 0;
 
 	function replace(a0: number, a1: number, b0: number, b1: number) {
 		if (a0 === a1 && b0 === b1) return;
-		changes += Math.max(words(a, a0, a1), words(b, b0, b1));
+		changes += changeCost(a.slice(a0, a1), b.slice(b0, b1));
 		const start = a[a0]?.index ?? original.length;
 		const end = a[a1]?.index ?? original.length;
 		const replacement = corrected.slice(b[b0]?.index ?? corrected.length, b[b1]?.index);
